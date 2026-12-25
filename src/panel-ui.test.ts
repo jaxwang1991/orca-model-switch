@@ -1,0 +1,176 @@
+import { assert, test } from 'orca/testing'
+import {
+  BOT_PROMPT_SNIPPET,
+  buildBotPills,
+  buildCopyableRouteSources,
+  COMMON_TASK_TEMPLATES,
+  countAllActiveFallbacks,
+  countBotCustomizations,
+  defaultQuotaTriggerForAgent,
+  escapeHtml,
+  filterModels,
+  formatEffortShort,
+  formatModelProviderSub,
+  formatShortModelName,
+  getActiveBots,
+  GLOBAL_SCOPE,
+  parseBotAvatarSpec,
+  providerLogoKey,
+  resolveRouteEffectiveSlot
+} from '../panel/view-model.mjs'
+import { DEFAULT_QUOTA_WINDOWS } from './auto-switch'
+import { buildDefaultState } from './routing'
+import type { CatalogSnapshot } from './types'
+
+const CATALOG: CatalogSnapshot = {
+  agents: [
+    {
+      id: 'codex',
+      name: 'Codex',
+      models: [
+        {
+          id: 'gpt-6.2-sol',
+          label: 'GPT-6.2-Sol',
+          isDefault: true,
+          defaultEffort: 'high',
+          efforts: [{ value: 'high', label: 'High' }, { value: 'xhigh', label: 'Extra High' }]
+        }
+      ]
+    },
+    {
+      id: 'opencode',
+      name: 'OpenCode',
+      models: [
+        {
+          id: 'opencode-go/deepseek-v4.1-flash',
+          label: 'Alibaba Token Plan (China) / DeepSeek V4.1 Flash',
+          isDefault: true,
+          efforts: []
+        }
+      ]
+    }
+  ],
+  bots: [
+    { slug: 'architect-bot', id: 'b1', name: '架构师 Bot', agent: 'antigravity', reachable: true, paused: false },
+    { slug: 'design-bot', id: 'b2', name: '设计师 Bot', agent: 'antigravity', reachable: true, paused: false }
+  ],
+  quotaWindows: DEFAULT_QUOTA_WINDOWS,
+  fetchedAt: 1700000000000,
+  lastError: null
+}
+
+test('view-model trims verbose provider prefixes, filters models, and resolves fallback slots', () => {
+  assert.equal(
+    formatShortModelName(CATALOG, 'opencode', 'opencode-go/deepseek-v4.1-flash'),
+    'DeepSeek V4.1 Flash'
+  )
+  assert.equal(
+    formatModelProviderSub(CATALOG, 'opencode', CATALOG.agents[1].models[0]),
+    'Alibaba Token Plan (China)'
+  )
+  assert.equal(formatModelProviderSub(CATALOG, 'codex', CATALOG.agents[0].models[0]), 'Codex')
+  assert.equal(
+    formatModelProviderSub(CATALOG, 'dsh', {
+      id: '["deepseek-official","deepseek-v4-flash"]',
+      label: 'deepseek-v4-flash'
+    }),
+    'deepseek-official'
+  )
+  assert.ok(COMMON_TASK_TEMPLATES.length >= 10)
+  assert.equal(formatShortModelName(CATALOG, 'codex', 'gpt-6.2-sol'), 'GPT-6.2-Sol')
+  assert.equal(formatEffortShort('medium'), 'Med')
+  assert.equal(formatEffortShort('xhigh'), 'XHigh')
+
+  const hits = filterModels(CATALOG, 'opencode', 'opencode-go')
+  assert.equal(hits.length, 1)
+  assert.equal(hits[0].id, 'opencode-go/deepseek-v4.1-flash')
+
+  const state = buildDefaultState(CATALOG, 1700000000000)
+  const devRoute = state.globalRoutes.find((r) => r.taskKey === 'main-dev')!
+  assert.equal(resolveRouteEffectiveSlot(state, 'global::main-dev', devRoute).activeSlot, 'primary')
+  assert.equal(countAllActiveFallbacks(state), 0)
+
+  devRoute.fallback!.mode = 'force-fallback'
+  assert.equal(resolveRouteEffectiveSlot(state, 'global::main-dev', devRoute).activeSlot, 'fallback')
+  assert.equal(countAllActiveFallbacks(state), 1)
+})
+
+test('view-model builds active bot pills, parses avatars/logos, and defaults quota triggers', () => {
+  const state = buildDefaultState(CATALOG, 1700000000000)
+  state.botOverrides['architect-bot'] = {
+    botSlug: 'architect-bot',
+    botName: '架构师 Bot',
+    inheritGlobal: true,
+    overrides: {
+      'main-dev': { agent: 'opencode', model: 'opencode-go/deepseek-v4.1-flash', effort: 'high' }
+    },
+    customRoutes: [
+      {
+        id: 'custom-1',
+        taskKey: 'code-review',
+        label: '专属盲审',
+        agent: 'codex',
+        model: 'gpt-6.2-sol',
+        effort: 'high',
+        enabled: true
+      }
+    ]
+  }
+
+  assert.equal(countBotCustomizations(state, 'architect-bot'), 2)
+  assert.equal(countBotCustomizations(state, 'design-bot'), 0)
+
+  const pills = buildBotPills(state, CATALOG)
+  assert.equal(pills[0].slug, GLOBAL_SCOPE)
+  assert.equal(pills.find((p) => p.slug === 'architect-bot')?.customized, true)
+  assert.equal(pills.find((p) => p.slug === 'design-bot')?.customized, false)
+
+  // Copyable sources must ONLY include other bots' exclusive custom tasks (never global/inherited tasks)
+  const copySources = buildCopyableRouteSources(state, CATALOG, 'design-bot')
+  assert.equal(copySources.length, 1)
+  assert.equal(copySources[0].slug, 'architect-bot')
+  assert.equal(copySources[0].routes.length, 1)
+  assert.equal(copySources[0].routes[0].tag, '专属')
+  assert.equal(copySources[0].routes[0].route.label, '专属盲审')
+  assert.equal(buildCopyableRouteSources(state, CATALOG, 'architect-bot').length, 0)
+  assert.equal(escapeHtml('<script>"a&b"</script>'), '&lt;script&gt;&quot;a&amp;b&quot;&lt;/script&gt;')
+
+  assert.ok(BOT_PROMPT_SNIPPET.includes('SOUL.md'))
+  assert.ok(BOT_PROMPT_SNIPPET.includes('MEMORY.md'))
+  assert.ok(BOT_PROMPT_SNIPPET.includes('orca bot memory forget'))
+  assert.ok(BOT_PROMPT_SNIPPET.includes('get_worker_routing'))
+
+  assert.equal(providerLogoKey('codex'), 'codex')
+  assert.equal(providerLogoKey('opencode-go'), 'opencode')
+  assert.equal(providerLogoKey('antigravity'), 'antigravity')
+  assert.equal(providerLogoKey('dsh'), 'deepseek')
+  assert.equal(providerLogoKey('claude'), 'claude')
+  assert.equal(providerLogoKey('cline'), 'cline')
+  assert.equal(providerLogoKey('qwen-code'), 'qwen-code')
+  assert.equal(providerLogoKey('kiro'), 'kiro')
+  assert.equal(providerLogoKey('trae'), 'trae')
+  assert.equal(providerLogoKey('unknown-provider'), 'other')
+
+  assert.deepEqual(parseBotAvatarSpec('mascot:H1'), { kind: 'mascot', id: 'H1' })
+  assert.deepEqual(parseBotAvatarSpec('mascot:L2'), { kind: 'mascot', id: 'L2' })
+  assert.deepEqual(parseBotAvatarSpec('upload:abc123'), { kind: 'upload', version: 'abc123' })
+  assert.deepEqual(parseBotAvatarSpec('🚀'), { kind: 'emoji', emoji: '🚀' })
+  assert.equal(parseBotAvatarSpec('mascot:UNKNOWN'), null)
+
+  assert.equal(defaultQuotaTriggerForAgent('codex', DEFAULT_QUOTA_WINDOWS).provider, 'codex')
+  assert.equal(defaultQuotaTriggerForAgent('antigravity', DEFAULT_QUOTA_WINDOWS).window, 'gemini-5h')
+
+  const mixedCatalog = {
+    ...CATALOG,
+    bots: [
+      { slug: 'active-bot', id: 'b1', name: '在线 Bot', agent: 'antigravity', reachable: true, paused: false },
+      { slug: 'closed-bot', id: 'b2', name: '已关闭 Bot', agent: 'hermes', reachable: false, paused: false },
+      { slug: 'paused-bot', id: 'b3', name: '已暂停 Bot', agent: 'codex', reachable: true, paused: true }
+    ]
+  }
+  assert.equal(getActiveBots(mixedCatalog).length, 1)
+  const activePills = buildBotPills(state, mixedCatalog)
+  assert.equal(activePills.some((p) => p.slug === 'active-bot'), true)
+  assert.equal(activePills.some((p) => p.slug === 'closed-bot'), false)
+  assert.equal(activePills.some((p) => p.slug === 'paused-bot'), false)
+})

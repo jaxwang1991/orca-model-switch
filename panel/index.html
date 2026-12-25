@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Orca Model Switch</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div id="app" class="app-shell">
+      <div class="loading-screen">
+        <span>正在加载模型切换方案…</span>
+      </div>
+    </div>
+
+    <!-- Native modal dialog reused cleanly for editing routes, presets, auto-switch rules & Bot guide -->
+    <dialog id="modal" class="ams-dialog" closedby="any" aria-labelledby="modal-title">
+      <div class="dialog-head">
+        <h1 id="modal-title" class="dialog-title">编辑</h1>
+        <button id="modal-close" type="button" class="icon-btn" aria-label="关闭">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M18 6 6 18M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+      <div id="modal-body" class="dialog-body"></div>
+      <div id="modal-foot" class="dialog-foot"></div>
+    </dialog>
+
+    <div id="picker-popover" class="picker-popover" role="dialog" aria-label="快捷选择浮窗" hidden></div>
+
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>
