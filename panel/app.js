@@ -22,13 +22,16 @@ import {
   formatShortModelName,
   formatTriggerBadgeSummary,
   getActiveBots,
+  getBotConnectionStatus,
   getValidEfforts,
   GLOBAL_SCOPE,
   normalizeFallbackConditions,
   parseBotAvatarSpec,
   providerLogoKey,
   resolveRouteEffectiveSlot,
-  suggestSecondaryAgent
+  sortBotsByConnectionStatus,
+  suggestSecondaryAgent,
+  summarizeBotConnections
 } from './view-model.mjs'
 
 const appEl = document.getElementById('app')
@@ -50,6 +53,9 @@ const uiState = {
   editor: null, // Floating anchored popover picker: { key, section: 'primary'|'fallback'|'meta'|'new', fbTab: 'model'|'trigger', anchorRect, ... }
   refreshing: false,
   checkingQuota: false,
+  botMcpAutoCheckAt: 0,
+  botMcpAutoCheckInFlight: false,
+  onBotMcpRefreshed: null,
   toastTimer: null,
   triggerTextSaveTimer: null,
   modalCleanup: null
@@ -199,14 +205,31 @@ async function loadBotAvatars() {
   }
 }
 
-function showToast(message) {
+function showToast(message, options = {}) {
   if (!toastEl) return
-  toastEl.textContent = message
-  toastEl.classList.add('is-visible')
   if (uiState.toastTimer) clearTimeout(uiState.toastTimer)
+  const { actionLabel, onAction, duration } = options
+  if (actionLabel && typeof onAction === 'function') {
+    toastEl.classList.add('toast--interactive')
+    toastEl.innerHTML = `<span class="toast-msg">${escapeHtml(message)}</span><button type="button" class="toast-action">${escapeHtml(actionLabel)}</button>`
+    const btn = toastEl.querySelector('.toast-action')
+    btn?.addEventListener(
+      'click',
+      async () => {
+        if (uiState.toastTimer) clearTimeout(uiState.toastTimer)
+        toastEl.classList.remove('is-visible', 'toast--interactive')
+        await onAction()
+      },
+      { once: true }
+    )
+  } else {
+    toastEl.classList.remove('toast--interactive')
+    toastEl.textContent = message
+  }
+  toastEl.classList.add('is-visible')
   uiState.toastTimer = setTimeout(() => {
-    toastEl.classList.remove('is-visible')
-  }, 2200)
+    toastEl.classList.remove('is-visible', 'toast--interactive')
+  }, duration || (actionLabel ? 8000 : 2200))
 }
 
 function errMsg(err) {
@@ -315,6 +338,34 @@ function applyPayload(payload) {
   render()
 }
 
+async function triggerSilentBotMcpRefresh({ force = false } = {}) {
+  if (!uiState.payload || uiState.refreshing || uiState.botMcpAutoCheckInFlight) return null
+  const now = Date.now()
+  if (!force && now - uiState.botMcpAutoCheckAt < 2500) return null
+  uiState.botMcpAutoCheckInFlight = true
+  uiState.botMcpAutoCheckAt = now
+  try {
+    const prevBotsJson = JSON.stringify(uiState.payload?.catalog?.bots || [])
+    const res = await callWorker('ams.refreshBotMcpStatus')
+    if (res && res.catalog) {
+      const nextBotsJson = JSON.stringify(res.catalog.bots || [])
+      if (nextBotsJson !== prevBotsJson) {
+        applyPayload(res)
+      } else {
+        uiState.payload = res
+      }
+      if (typeof uiState.onBotMcpRefreshed === 'function') {
+        uiState.onBotMcpRefreshed(res)
+      }
+    }
+    return res
+  } catch {
+    return null
+  } finally {
+    uiState.botMcpAutoCheckInFlight = false
+  }
+}
+
 /* ---------------- Main Render ---------------- */
 
 function render() {
@@ -328,9 +379,7 @@ function render() {
   const mcpReady = Boolean(mcp?.scriptReady && mcp?.stateMirrorReady)
   const activeFallbackCount = countAllActiveFallbacks(state)
 
-  const reachableBots = getActiveBots(catalog)
-  const notifiedMap = state.botNotifiedAt || {}
-  const notifiedCount = reachableBots.filter((b) => typeof notifiedMap[b.slug] === 'number').length
+  const connStats = summarizeBotConnections(state, catalog)
 
   let statusPillHtml = ''
   if (activeFallbackCount > 0) {
@@ -341,22 +390,31 @@ function render() {
     `
   } else if (!mcpReady) {
     statusPillHtml = '<span class="status-pill status-pill--auto"><span class="status-dot"></span>待同步</span>'
-  } else if (reachableBots.length > 0 && notifiedCount === 0) {
+  } else if (connStats.total > 0 && connStats.connected === 0 && connStats.needsMcp === connStats.total) {
     statusPillHtml = `
-      <button type="button" class="status-pill status-pill--auto status-pill--btn" data-action="open-bot-guide" title="查询服务已就绪，但还没把迁移指令发给 Bot；点此一键发送">
-        <span class="status-dot"></span>待通知 Bot
+      <button type="button" class="status-pill status-pill--auto status-pill--btn" data-action="open-bot-guide" title="在线 Bot 均未开启本机 MCP（Bot 设置 › 工具 › 你的 MCP 服务器），点此查看开启步骤">
+        <span class="status-dot"></span>未开 MCP
       </button>
     `
-  } else if (reachableBots.length > 0 && notifiedCount < reachableBots.length) {
+  } else if (connStats.total > 0 && connStats.connected === 0) {
     statusPillHtml = `
-      <button type="button" class="status-pill status-pill--partial status-pill--btn" data-action="open-bot-guide" title="已通知 ${notifiedCount}/${reachableBots.length} 个在线 Bot，点击查看或补发">
-        <span class="status-dot"></span>已接 ${notifiedCount}/${reachableBots.length} Bot
+      <button type="button" class="status-pill status-pill--auto status-pill--btn" data-action="open-bot-guide" title="${connStats.mcpReadyCount}/${connStats.total} 个 Bot 已开 MCP，点此一键发送规则">
+        <span class="status-dot"></span>待接入 Bot
       </button>
     `
-  } else if (reachableBots.length > 0) {
+  } else if (connStats.total > 0 && connStats.connected < connStats.total) {
+    const tipParts = [`已接入 ${connStats.connected}/${connStats.total} 个在线 Bot`]
+    if (connStats.needsNotify > 0) tipParts.push(`${connStats.needsNotify} 个待通知`)
+    if (connStats.needsMcp > 0) tipParts.push(`${connStats.needsMcp} 个未开本机 MCP`)
     statusPillHtml = `
-      <button type="button" class="status-pill status-pill--ok status-pill--btn" data-action="open-bot-guide" title="内置服务已就绪，已通知全部 ${notifiedCount} 个在线 Bot">
-        <span class="status-dot"></span>已接 ${notifiedCount} Bot
+      <button type="button" class="status-pill status-pill--partial status-pill--btn" data-action="open-bot-guide" title="${escapeHtml(tipParts.join(' · '))}">
+        <span class="status-dot"></span>已接入 ${connStats.connected}/${connStats.total}
+      </button>
+    `
+  } else if (connStats.total > 0) {
+    statusPillHtml = `
+      <button type="button" class="status-pill status-pill--ok status-pill--btn" data-action="open-bot-guide" title="内置服务已就绪，全部 ${connStats.connected} 个在线 Bot 均已接入">
+        <span class="status-dot"></span>已接入 ${connStats.connected}/${connStats.total}
       </button>
     `
   } else {
@@ -677,21 +735,39 @@ function renderRoutesView(state, catalog) {
   const currentBot = pills.find((p) => p.slug === uiState.selectedBot) || pills[0]
 
   const botPillsHtml = pills
-    .map(
-      (b) => `
+    .map((b) => {
+      const isGlobalPill = b.slug === GLOBAL_SCOPE
+      const conn = b.connectionStatus
+      let connDotHtml = ''
+      let pillTitle = b.name
+      let extraCls = ''
+      if (!isGlobalPill) {
+        if (conn === 'connected') {
+          connDotHtml = '<span class="bot-conn-dot bot-conn-dot--ok" aria-hidden="true"></span>'
+          pillTitle = `${b.name} · 已接入（本机 MCP 已开 · 已发送规则）`
+        } else if (conn === 'needs-mcp') {
+          connDotHtml = '<span class="bot-conn-dot bot-conn-dot--off" aria-hidden="true"></span>'
+          pillTitle = `${b.name} · 未开本机 MCP（需到 Bot 设置 › 工具 开启「你的 MCP 服务器」）`
+          extraCls = ' bot-pill--unconnected'
+        } else {
+          connDotHtml = '<span class="bot-conn-dot bot-conn-dot--warn" aria-hidden="true"></span>'
+          pillTitle = `${b.name} · 本机 MCP 已开，待发送迁移指令`
+        }
+      }
+      return `
       <button
         type="button"
-        class="bot-pill"
+        class="bot-pill${extraCls}"
         data-action="select-bot"
         data-bot-slug="${escapeHtml(b.slug)}"
         aria-pressed="${b.slug === uiState.selectedBot ? 'true' : 'false'}"
+        title="${escapeHtml(pillTitle)}"
       >
-        ${renderBotAvatar(b, 'sm')}
+        <span class="bot-avatar-wrap">${renderBotAvatar(b, 'sm')}${connDotHtml}</span>
         <span>${escapeHtml(b.name)}</span>
-        ${b.customized ? '<span class="bot-custom-dot" title="已为该 Bot 单独定制"></span>' : ''}
       </button>
     `
-    )
+    })
     .join('')
 
   if (isGlobal) {
@@ -879,6 +955,39 @@ function renderRoutesView(state, catalog) {
     })
     .join('')
 
+  const botConn = currentBot.connectionStatus || getBotConnectionStatus(currentBot, state)
+  const botConnChipHtml =
+    botConn === 'connected'
+      ? `<button type="button" class="bot-conn-chip bot-conn-chip--ok" data-action="open-bot-guide" data-preselect-bot="${escapeHtml(currentBot.slug)}" title="该 Bot 已开启本机 MCP 并收到路由规则，点击可重新发送"><span class="bot-conn-chip-dot"></span>已接入</button>`
+      : botConn === 'needs-mcp'
+        ? `<button type="button" class="bot-conn-chip bot-conn-chip--off" data-action="open-bot-guide" data-preselect-bot="${escapeHtml(currentBot.slug)}" title="尚未在 Orca 中为该 Bot 开启本机 MCP"><span class="bot-conn-chip-dot"></span>未开 MCP</button>`
+        : `<button type="button" class="bot-conn-chip bot-conn-chip--warn" data-action="open-bot-guide" data-preselect-bot="${escapeHtml(currentBot.slug)}" title="本机 MCP 已开，点击一键发送迁移指令"><span class="bot-conn-chip-dot"></span>待通知</button>`
+
+  const botSetupBannerHtml =
+    botConn === 'needs-mcp'
+      ? `
+      <div class="bot-mcp-guide bot-mcp-guide--off">
+        <div class="bot-mcp-guide-top">
+          <span class="bot-mcp-guide-title">「${escapeHtml(currentBot.name)}」未开启本机 MCP，暂无法读取路由规则</span>
+        </div>
+        <div class="bot-mcp-guide-desc">
+          请在 Orca 左侧点开该 Bot → <strong>Bot 设置 › 工具</strong>（Bot settings › Tools）→ 开启 <strong>你的 MCP 服务器</strong>（Your MCP servers），开启后切回本面板会自动检测生效。
+        </div>
+      </div>
+    `
+      : botConn === 'needs-notify'
+        ? `
+      <div class="bot-mcp-guide bot-mcp-guide--ready">
+        <div class="bot-mcp-guide-top">
+          <span class="bot-mcp-guide-title">本机 MCP 已开启，还差一步把迁移指令发给「${escapeHtml(currentBot.name)}」</span>
+          <button type="button" class="bot-mcp-guide-btn bot-mcp-guide-btn--primary" data-action="open-bot-guide" data-preselect-bot="${escapeHtml(currentBot.slug)}">去发送</button>
+        </div>
+      </div>
+    `
+        : ''
+
+  const overrideCount = Object.keys(botOv?.overrides || {}).length
+
   return `
     <div class="bot-selector">
       <div class="bot-bar ${uiState.botsExpanded ? '' : 'bot-bar--collapsed'}" id="bot-bar" role="group" aria-label="按 Bot 筛选">${botPillsHtml}</div>
@@ -906,12 +1015,12 @@ function renderRoutesView(state, catalog) {
           仅用专属规则
         </button>
       </div>
-      ${
-        customCount > 0
-          ? '<button type="button" class="text-link-btn text-link-btn--danger" data-action="reset-bot-override">恢复默认</button>'
-          : ''
-      }
+      <div class="inherit-strip-right">
+        ${botConnChipHtml}
+      </div>
     </div>
+
+    ${botSetupBannerHtml}
 
     ${
       inheritGlobal
@@ -942,6 +1051,18 @@ function renderRoutesView(state, catalog) {
       ${ICONS.plus}
       <span>添加仅「${escapeHtml(currentBot.name)}」的任务路由规则</span>
     </button>
+
+    ${
+      inheritGlobal && overrideCount > 0
+        ? `
+        <div class="bot-reset-footer">
+          <button type="button" class="text-link-btn text-link-btn--danger" data-action="reset-bot-override">
+            恢复通用默认（重置 ${overrideCount} 项已定制规则）
+          </button>
+        </div>
+      `
+        : ''
+    }
   `
 }
 
@@ -1929,162 +2050,445 @@ function openImportJsonModal() {
   })
 }
 
-function openBotGuideModal(payload) {
-  const { catalog, mcp, state } = payload
-  const mcpOk = Boolean(mcp?.scriptReady && mcp?.stateMirrorReady)
-  const bots = getActiveBots(catalog)
-  const notifiedMap = state?.botNotifiedAt || {}
-
-  const selectedSlugs = new Set(bots.map((b) => b.slug))
+function openBotGuideModal(initialPayload, options = {}) {
+  let curPayload = initialPayload
+  const preselectSlug = options.preselectSlug || null
   const deliveryState = new Map()
+  let step = 1 // 1 = select bots, 2 = review & send migration prompt
   let sending = false
+  let rechecking = false
+  let sentDone = false
+
+  function getModalData() {
+    const { catalog, mcp, state } = curPayload
+    const mcpOk = Boolean(mcp?.scriptReady && mcp?.stateMirrorReady)
+    const bots = sortBotsByConnectionStatus(getActiveBots(catalog), state)
+    const stats = summarizeBotConnections(state, catalog)
+    return { catalog, mcp, state, mcpOk, bots, stats }
+  }
+
+  function isBotSelectable(bot, state) {
+    return getBotConnectionStatus(bot, state) === 'needs-notify'
+  }
+
+  function buildInitialSelection() {
+    const { bots, state } = getModalData()
+    const set = new Set()
+    if (preselectSlug) {
+      const target = bots.find((b) => b.slug === preselectSlug)
+      if (target && isBotSelectable(target, state)) {
+        set.add(target.slug)
+        return set
+      }
+    }
+    for (const b of bots) {
+      if (isBotSelectable(b, state)) set.add(b.slug)
+    }
+    return set
+  }
+
+  const selectedSlugs = buildInitialSelection()
 
   function renderBotRows(container) {
+    const { bots, state } = getModalData()
     if (bots.length === 0) {
       container.innerHTML = `<div class="empty-box">暂未发现运行中的 Bot，可点顶栏刷新按钮重新扫描。</div>`
       return
     }
     container.innerHTML = bots
       .map((b) => {
-        const checked = selectedSlugs.has(b.slug)
-        const live = deliveryState.get(b.slug)
-        const prevNotifiedAt = notifiedMap[b.slug] || uiState.payload?.state?.botNotifiedAt?.[b.slug]
+        const conn = getBotConnectionStatus(b, state)
+        const selectable = conn === 'needs-notify'
+        const checked = selectable && selectedSlugs.has(b.slug)
+        const prevNotifiedAt = state?.botNotifiedAt?.[b.slug]
+        const missingMcp = conn === 'needs-mcp'
 
         let badgeHtml = ''
-        let errHtml = ''
-        if (live?.status === 'sending') {
-          badgeHtml = `<span class="bot-notify-badge bot-notify-badge--sending">发送中…</span>`
-        } else if (live?.status === 'sent') {
-          badgeHtml = `<span class="bot-notify-badge bot-notify-badge--sent">✓ 已发送</span>`
-        } else if (live?.status === 'err') {
-          badgeHtml = `<span class="bot-notify-badge bot-notify-badge--err">发送失败</span>`
-          if (live.error) errHtml = `<div class="bot-notify-err">${escapeHtml(live.error)}</div>`
-        } else if (prevNotifiedAt) {
-          badgeHtml = `<span class="bot-notify-badge bot-notify-badge--sent">已通知 · ${escapeHtml(formatRelativeTime(prevNotifiedAt))}</span>`
+        let rowTitle = ''
+        if (missingMcp) {
+          badgeHtml = `<span class="bot-notify-badge bot-notify-badge--nomcp" title="请到该 Bot 的「Bot 设置 › 工具」打开「你的 MCP 服务器」">未开 MCP</span>`
+          rowTitle = '未开启本机 MCP，无法勾选'
+        } else if (conn === 'connected') {
+          const tip = prevNotifiedAt ? `已接入 · 上次通知 ${formatRelativeTime(prevNotifiedAt)}` : '已接入'
+          badgeHtml = `<span class="bot-notify-badge bot-notify-badge--sent" title="${escapeHtml(tip)}">✓ 已接入</span>`
+          rowTitle = '该 Bot 已完成接入，无需重复勾选'
         } else {
-          badgeHtml = `<span class="bot-notify-badge bot-notify-badge--idle">待通知</span>`
+          badgeHtml = `<span class="bot-notify-badge bot-notify-badge--ready" title="本机 MCP 已开启，勾选并进入下一步发送迁移指令后即完成接入">MCP 已开 · 待通知</span>`
         }
+
+        const rowCls = !selectable
+          ? missingMcp
+            ? 'bot-notify-row bot-notify-row--disabled bot-notify-row--nomcp'
+            : 'bot-notify-row bot-notify-row--disabled bot-notify-row--done'
+          : 'bot-notify-row'
+        const connDotHtml =
+          conn === 'connected'
+            ? '<span class="bot-conn-dot bot-conn-dot--ok" aria-hidden="true"></span>'
+            : conn === 'needs-mcp'
+              ? '<span class="bot-conn-dot bot-conn-dot--off" aria-hidden="true"></span>'
+              : '<span class="bot-conn-dot bot-conn-dot--warn" aria-hidden="true"></span>'
 
         return `
           <div class="bot-notify-item" data-bot-item="${escapeHtml(b.slug)}">
-            <label class="bot-notify-row">
+            <label class="${rowCls}"${rowTitle ? ` title="${escapeHtml(rowTitle)}"` : ''}>
               <span class="bot-notify-left">
-                <input type="checkbox" data-bot-check="${escapeHtml(b.slug)}" ${checked ? 'checked' : ''} ${sending ? 'disabled' : ''} />
-                ${renderBotAvatar(b, 'md')}
+                <input type="checkbox" data-bot-check="${escapeHtml(b.slug)}" ${checked ? 'checked' : ''} ${!selectable || sending ? 'disabled' : ''} />
+                <span class="bot-avatar-wrap">${renderBotAvatar(b, 'md')}${connDotHtml}</span>
                 <span class="bot-notify-name">${escapeHtml(b.name)}</span>
               </span>
               ${badgeHtml}
             </label>
-            ${errHtml}
           </div>
         `
       })
       .join('')
   }
 
+  function buildStatusBarHtml() {
+    const { mcpOk, stats } = getModalData()
+    return `
+      <span class="guide-status-left">
+        <span class="guide-dot ${mcpOk ? 'guide-dot--ok' : 'guide-dot--warn'}"></span>
+        <span>${mcpOk ? 'MCP 查询服务已就绪' : '查询服务等待同步'}</span>
+      </span>
+      <span class="guide-status-right">
+        <span class="guide-status-meta">${
+          rechecking
+            ? '正在检测 Bot 状态…'
+            : `已开 MCP ${stats.mcpReadyCount}/${stats.total} · 已接入 ${stats.connected}/${stats.total}`
+        }</span>
+      </span>
+    `
+  }
+
+  function buildStepperHtml() {
+    const step1Done = step === 2
+    const canGoStep2 = selectedSlugs.size > 0
+    return `
+      <button type="button" class="guide-step ${step === 1 ? 'is-active' : 'is-done'}" data-guide-step="1" ${sending ? 'disabled' : ''}>
+        <span class="guide-step-num">${step1Done ? ICONS.check : '1'}</span>
+        <span>选择 Bot</span>
+      </button>
+      <span class="guide-step-line ${step === 2 ? 'is-active' : ''}" aria-hidden="true"></span>
+      <button type="button" class="guide-step ${step === 2 ? 'is-active' : ''}" data-guide-step="2" ${!canGoStep2 || sending ? 'disabled' : ''}>
+        <span class="guide-step-num">2</span>
+        <span>发送迁移指令</span>
+      </button>
+    `
+  }
+
+  function buildMcpHelpBoxHtml() {
+    const { bots, stats } = getModalData()
+    if (stats.needsMcp === 0) return ''
+    const missingNames = bots
+      .filter((b) => b.hasPluginMcp === false)
+      .map((b) => b.name)
+      .join('、')
+    return `
+      <div class="mcp-enable-guide">
+        <div class="mcp-enable-guide-head">
+          <span>有 ${stats.needsMcp} 个 Bot 尚未开启本机 MCP（无法调用插件）</span>
+        </div>
+        <div class="mcp-enable-guide-steps">
+          <div>1. 在 Orca 左侧打开对应 Bot（${escapeHtml(missingNames)}），进入 <strong>Bot 设置 › 工具</strong>（Bot settings › Tools）</div>
+          <div>2. 打开 <strong>你的 MCP 服务器</strong>（Your MCP servers）开关，切回这里会自动检测生效</div>
+        </div>
+      </div>
+    `
+  }
+
+  function buildRecipientsHtml() {
+    const { bots } = getModalData()
+    const targets = bots.filter((b) => selectedSlugs.has(b.slug))
+    if (targets.length === 0) {
+      return '<div class="empty-box" style="padding:10px;">未选择任何 Bot，请返回上一步勾选</div>'
+    }
+    const chips = targets
+      .map((b) => {
+        const live = deliveryState.get(b.slug)
+        let stateTag = ''
+        let chipCls = 'recipient-chip'
+        if (live?.status === 'sending') {
+          stateTag = '<span class="recipient-chip-state">发送中…</span>'
+          chipCls += ' recipient-chip--sending'
+        } else if (live?.status === 'sent') {
+          stateTag = '<span class="recipient-chip-state">✓ 已发送</span>'
+          chipCls += ' recipient-chip--sent'
+        } else if (live?.status === 'err') {
+          stateTag = `<span class="recipient-chip-state" title="${escapeHtml(live.error || '发送失败')}">✗ 失败</span>`
+          chipCls += ' recipient-chip--err'
+        } else if (b.hasPluginMcp === false) {
+          stateTag = '<span class="recipient-chip-state">未开 MCP</span>'
+          chipCls += ' recipient-chip--warn'
+        }
+        return `
+          <span class="${chipCls}">
+            ${renderBotAvatar(b, 'sm')}
+            <span>${escapeHtml(b.name)}</span>
+            ${stateTag}
+          </span>
+        `
+      })
+      .join('')
+
+    const errors = targets
+      .map((b) => ({ bot: b, live: deliveryState.get(b.slug) }))
+      .filter((x) => x.live?.status === 'err' && x.live.error)
+      .map(
+        (x) =>
+          `<div class="recipient-err-line">${escapeHtml(x.bot.name)}：${escapeHtml(x.live.error)}</div>`
+      )
+      .join('')
+
+    return `
+      <div class="recipient-chips">${chips}</div>
+      ${errors ? `<div class="recipient-err-list">${errors}</div>` : ''}
+    `
+  }
+
   openModal({
     title: '一键接给你的 Bot',
     bodyHtml: `
-      <div class="guide-status-bar">
-        <span class="guide-status-left">
-          <span class="guide-dot ${mcpOk ? 'guide-dot--ok' : 'guide-dot--warn'}"></span>
-          <span>${mcpOk ? 'MCP 查询服务已就绪' : '查询服务等待同步'}</span>
-        </span>
-        <span class="guide-status-meta">${(catalog?.agents || []).length} 家供应商 · ${bots.length} 个在线 Bot</span>
-      </div>
+      <div class="guide-status-bar" id="g-status-bar">${buildStatusBarHtml()}</div>
+      <div class="guide-stepper" id="g-stepper" role="tablist" aria-label="接入步骤">${buildStepperHtml()}</div>
 
-      <div class="field">
-        <div class="field-label">
-          <span>选择要通知的 Bot（发一次即可，以后全自动生效）</span>
-          <button type="button" class="text-btn" id="g-toggle-all">清空选择</button>
+      <section class="guide-step-pane" id="g-step-1">
+        <div class="field">
+          <div class="field-label">
+            <span>选择要接入的 Bot（发一次即可，以后自动生效）</span>
+            <button type="button" class="text-btn" id="g-toggle-all">全选待通知</button>
+          </div>
+          <div class="bot-notify-shell">
+            <div class="bot-notify-list" id="g-bot-list"></div>
+            <button
+              type="button"
+              class="bot-scroll-hint is-hidden"
+              id="g-bot-scroll-hint"
+              aria-label="下滑查看更多 Bot"
+              title="下方还有更多 Bot，点击下滑"
+            >
+              ${ICONS.arrowDown}
+            </button>
+          </div>
+          <div class="bot-selected-summary" id="g-selected-summary"></div>
+          <div id="g-mcp-help-slot">${buildMcpHelpBoxHtml()}</div>
         </div>
-        <div class="bot-notify-shell">
-          <div class="bot-notify-list" id="g-bot-list"></div>
-          <button
-            type="button"
-            class="bot-scroll-hint is-hidden"
-            id="g-bot-scroll-hint"
-            aria-label="下滑查看更多 Bot"
-            title="下方还有更多 Bot，点击下滑"
-          >
-            ${ICONS.arrowDown}
-          </button>
-        </div>
-        <div class="bot-selected-summary" id="g-selected-summary"></div>
-      </div>
+      </section>
 
-      <div class="field">
-        <div class="field-label">
-          <span>迁移指令（要求清理旧规则，避免新旧并存）</span>
-          <button type="button" class="text-btn" id="g-reset-prompt" hidden>恢复默认</button>
+      <section class="guide-step-pane" id="g-step-2" hidden>
+        <div class="field">
+          <div class="field-label">
+            <span id="g-recipients-label">发送给已选 Bot</span>
+            <button type="button" class="text-btn" id="g-change-bots">修改选择</button>
+          </div>
+          <div class="recipient-box" id="g-recipients"></div>
         </div>
-        <textarea id="g-prompt" class="prompt-editor">${escapeHtml(BOT_PROMPT_SNIPPET)}</textarea>
-        <div class="notify-actions">
-          <button type="button" class="btn btn--primary" id="g-send-all">
-            ${ICONS.send}
-            <span>一键发送给已选 Bot (${selectedSlugs.size})</span>
-          </button>
-          <button type="button" class="btn btn--secondary" id="g-copy" title="复制话术手动发送">
-            ${ICONS.copy}
-            <span>复制</span>
-          </button>
+
+        <div class="field">
+          <div class="field-label">
+            <span>迁移指令（引导 Bot 清理旧规则并改用实时查表）</span>
+            <button type="button" class="text-btn" id="g-reset-prompt" hidden>恢复默认</button>
+          </div>
+          <textarea id="g-prompt" class="prompt-editor prompt-editor--tall">${escapeHtml(BOT_PROMPT_SNIPPET)}</textarea>
+          <span class="field-hint">通过 Orca 对话发给 Bot 自行清理旧记忆并生效；插件绝不直接改动 ~/.orca/bots/ 文件</span>
         </div>
-        <span class="field-hint">通过 Orca 对话发给 Bot 自行清理旧记忆并生效；插件绝不直接改动 ~/.orca/bots/ 文件</span>
-      </div>
+      </section>
     `,
     footHtml: `
-      <span></span>
+      <div class="dialog-foot-left">
+        <button type="button" class="btn btn--secondary" id="g-foot-back" hidden>上一步</button>
+        <button type="button" class="btn btn--secondary" id="g-foot-close">取消</button>
+      </div>
       <div class="dialog-foot-right">
-        <button type="button" class="btn btn--secondary" id="m-done">完成</button>
+        <button type="button" class="btn btn--secondary" id="g-copy" title="复制话术手动发送" hidden>
+          ${ICONS.copy}
+          <span>复制</span>
+        </button>
+        <button type="button" class="btn btn--primary" id="g-foot-next">
+          <span>下一步：发送指令</span>
+          ${ICONS.arrowRight}
+        </button>
+        <button type="button" class="btn btn--primary" id="g-send-all" hidden>
+          ${ICONS.send}
+          <span>一键发送</span>
+        </button>
+        <button type="button" class="btn btn--primary" id="g-foot-done" hidden>完成</button>
       </div>
     `,
     onMount({ body, foot, close }) {
-      foot.querySelector('#m-done').addEventListener('click', close)
-
+      const statusBarEl = body.querySelector('#g-status-bar')
+      const stepperEl = body.querySelector('#g-stepper')
+      const step1El = body.querySelector('#g-step-1')
+      const step2El = body.querySelector('#g-step-2')
+      const mcpHelpSlotEl = body.querySelector('#g-mcp-help-slot')
       const listEl = body.querySelector('#g-bot-list')
       const scrollHintBtn = body.querySelector('#g-bot-scroll-hint')
       const summaryEl = body.querySelector('#g-selected-summary')
       const toggleAllBtn = body.querySelector('#g-toggle-all')
+      const recipientsLabelEl = body.querySelector('#g-recipients-label')
+      const recipientsEl = body.querySelector('#g-recipients')
+      const changeBotsBtn = body.querySelector('#g-change-bots')
       const promptEl = body.querySelector('#g-prompt')
       const resetPromptBtn = body.querySelector('#g-reset-prompt')
-      const sendBtn = body.querySelector('#g-send-all')
-      const copyBtn = body.querySelector('#g-copy')
+
+      const backBtn = foot.querySelector('#g-foot-back')
+      const closeBtn = foot.querySelector('#g-foot-close')
+      const nextBtn = foot.querySelector('#g-foot-next')
+      const copyBtn = foot.querySelector('#g-copy')
+      const sendBtn = foot.querySelector('#g-send-all')
+      const doneBtn = foot.querySelector('#g-foot-done')
+
+      closeBtn.addEventListener('click', close)
+      doneBtn.addEventListener('click', close)
 
       function syncBotScrollHint() {
-        if (!scrollHintBtn || !listEl) return
+        if (!scrollHintBtn || !listEl || step !== 1) return
         const remainingPx = listEl.scrollHeight - listEl.scrollTop - listEl.clientHeight
         scrollHintBtn.classList.toggle('is-hidden', remainingPx <= 6)
       }
 
-      function syncSendControls() {
+      function syncStepViews() {
+        const { bots, state, stats } = getModalData()
+        const selectableBots = bots.filter((b) => isBotSelectable(b, state))
+        // Ensure non-selectable bots are never retained in selection on step 1
+        if (step === 1) {
+          const allowed = new Set(selectableBots.map((b) => b.slug))
+          for (const slug of Array.from(selectedSlugs)) {
+            if (!allowed.has(slug)) selectedSlugs.delete(slug)
+          }
+        }
         const count = selectedSlugs.size
+
+        stepperEl.innerHTML = buildStepperHtml()
+        step1El.hidden = step !== 1
+        step2El.hidden = step !== 2
+
+        const allSelectableChecked =
+          selectableBots.length > 0 && selectableBots.every((b) => selectedSlugs.has(b.slug))
+        toggleAllBtn.textContent = allSelectableChecked ? '清空选择' : '全选待通知'
+        toggleAllBtn.disabled = sending || selectableBots.length === 0
+
+        if (summaryEl) {
+          const selectedBots = bots.filter((b) => selectedSlugs.has(b.slug))
+          if (bots.length === 0) {
+            summaryEl.innerHTML = ''
+          } else if (selectableBots.length === 0) {
+            summaryEl.innerHTML =
+              stats.needsMcp > 0
+                ? '当前没有待通知的 Bot；请先按下方步骤为未开 MCP 的 Bot 开启开关'
+                : '全部在线 Bot 均已接入完成，无需重复发送'
+          } else if (count === 0) {
+            summaryEl.innerHTML = '请勾选需要通知的 Bot 后进入下一步'
+          } else {
+            const names = selectedBots.map((b) => escapeHtml(b.name)).join('、')
+            summaryEl.innerHTML = `已选 <strong>${count}/${selectableBots.length}</strong> 个待通知：${names}`
+          }
+        }
+
+        if (step === 2) {
+          recipientsLabelEl.textContent = `接收 Bot（${count} 个）`
+          recipientsEl.innerHTML = buildRecipientsHtml()
+          changeBotsBtn.disabled = sending
+        }
+
+        // Footer buttons per step
+        backBtn.hidden = step !== 2
+        backBtn.disabled = sending
+        closeBtn.hidden = step !== 1
+        nextBtn.hidden = step !== 1
+        nextBtn.disabled = count === 0
+        nextBtn.innerHTML = `<span>下一步：发送指令${count > 0 ? ` (${count})` : ''}</span>${ICONS.arrowRight}`
+
+        copyBtn.hidden = step !== 2
+        copyBtn.disabled = sending
+        sendBtn.hidden = step !== 2 || sentDone
         sendBtn.disabled = sending || count === 0
         sendBtn.innerHTML = sending
           ? `<span>正在发送给 ${count} 个 Bot…</span>`
           : `${ICONS.send}<span>一键发送给已选 Bot (${count})</span>`
-        const allSelected = bots.length > 0 && count === bots.length
-        toggleAllBtn.textContent = allSelected ? '清空选择' : '全选在线'
-        toggleAllBtn.disabled = sending || bots.length === 0
+        doneBtn.hidden = step !== 2 || !sentDone
 
-        if (summaryEl) {
-          if (bots.length === 0) {
-            summaryEl.innerHTML = ''
-          } else if (count === 0) {
-            summaryEl.innerHTML = '未勾选任何 Bot'
-          } else {
-            const names = bots
-              .filter((b) => selectedSlugs.has(b.slug))
-              .map((b) => escapeHtml(b.name))
-              .join('、')
-            summaryEl.innerHTML = `将发送给 <strong>${count}/${bots.length}</strong>：${names}`
-          }
-        }
         syncBotScrollHint()
       }
 
-      renderBotRows(listEl)
-      syncSendControls()
-      requestAnimationFrame(syncBotScrollHint)
+      function refreshModalChrome() {
+        statusBarEl.innerHTML = buildStatusBarHtml()
+        mcpHelpSlotEl.innerHTML = buildMcpHelpBoxHtml()
+        renderBotRows(listEl)
+        syncStepViews()
+        requestAnimationFrame(syncBotScrollHint)
+      }
+
+      function goToStep(nextStep) {
+        if (sending) return
+        if (nextStep === 2 && selectedSlugs.size === 0) {
+          showToast('请先勾选至少 1 个 Bot')
+          return
+        }
+        step = nextStep
+        if (nextStep === 1) {
+          sentDone = false
+          deliveryState.clear()
+        }
+        syncStepViews()
+      }
+
+      function applyFreshModalPayload(res, { notifyNewlyEnabled = false } = {}) {
+        if (!res || !res.catalog) return
+        const prevMissing = new Set(
+          getModalData()
+            .bots.filter((b) => b.hasPluginMcp === false)
+            .map((b) => b.slug)
+        )
+        curPayload = res
+        const activeBySlug = new Map(getActiveBots(res.catalog).map((b) => [b.slug, b]))
+        for (const slug of Array.from(selectedSlugs)) {
+          const b = activeBySlug.get(slug)
+          if (!b || (step === 1 && !isBotSelectable(b, res.state))) selectedSlugs.delete(slug)
+        }
+        let newlyEnabled = 0
+        for (const b of activeBySlug.values()) {
+          if (prevMissing.has(b.slug) && isBotSelectable(b, res.state)) {
+            selectedSlugs.add(b.slug)
+            newlyEnabled += 1
+          }
+        }
+        refreshModalChrome()
+        if (notifyNewlyEnabled && newlyEnabled > 0) {
+          showToast(`检测到 ${newlyEnabled} 个 Bot 已新开启本机 MCP，已自动勾选`)
+        }
+      }
+
+      uiState.onBotMcpRefreshed = (res) => {
+        if (!modalEl.open || sending) return
+        applyFreshModalPayload(res, { notifyNewlyEnabled: true })
+      }
+
+      refreshModalChrome()
+
+      // Automatically re-detect every online Bot's MCP status whenever entering this modal
+      rechecking = true
+      statusBarEl.innerHTML = buildStatusBarHtml()
+      void triggerSilentBotMcpRefresh({ force: true }).then((res) => {
+        rechecking = false
+        if (!modalEl.open) return
+        if (res) {
+          applyFreshModalPayload(res, { notifyNewlyEnabled: true })
+        } else {
+          refreshModalChrome()
+        }
+      })
+
+      stepperEl.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-guide-step]')
+        if (!btn) return
+        const targetStep = Number(btn.getAttribute('data-guide-step'))
+        if (targetStep === 1 || targetStep === 2) goToStep(targetStep)
+      })
+
+      nextBtn.addEventListener('click', () => goToStep(2))
+      backBtn.addEventListener('click', () => goToStep(1))
+      changeBotsBtn.addEventListener('click', () => goToStep(1))
 
       listEl.addEventListener('scroll', syncBotScrollHint)
       scrollHintBtn?.addEventListener('click', () => {
@@ -2097,15 +2501,21 @@ function openBotGuideModal(payload) {
         const slug = cb.getAttribute('data-bot-check')
         if (cb.checked) selectedSlugs.add(slug)
         else selectedSlugs.delete(slug)
-        syncSendControls()
+        syncStepViews()
       })
 
       toggleAllBtn.addEventListener('click', () => {
         if (sending) return
-        if (selectedSlugs.size === bots.length) selectedSlugs.clear()
-        else for (const b of bots) selectedSlugs.add(b.slug)
+        const { bots, state } = getModalData()
+        const selectableBots = bots.filter((b) => isBotSelectable(b, state))
+        const allSelectableChecked =
+          selectableBots.length > 0 && selectableBots.every((b) => selectedSlugs.has(b.slug))
+        selectedSlugs.clear()
+        if (!allSelectableChecked) {
+          for (const b of selectableBots) selectedSlugs.add(b.slug)
+        }
         renderBotRows(listEl)
-        syncSendControls()
+        syncStepViews()
       })
 
       promptEl.addEventListener('input', () => {
@@ -2126,9 +2536,9 @@ function openBotGuideModal(payload) {
         }
         const targets = Array.from(selectedSlugs)
         sending = true
+        sentDone = false
         for (const slug of targets) deliveryState.set(slug, { status: 'sending' })
-        renderBotRows(listEl)
-        syncSendControls()
+        syncStepViews()
 
         try {
           const res = await callWorker('ams.notifyBots', {
@@ -2141,19 +2551,22 @@ function openBotGuideModal(payload) {
               item.ok ? { status: 'sent' } : { status: 'err', error: item.error || '发送失败' }
             )
           }
-          if (res.payload) applyPayload(res.payload)
+          if (res.payload) {
+            curPayload = res.payload
+            applyPayload(res.payload)
+          }
           if (res.failedCount === 0) {
+            sentDone = true
             showToast(`已发送给 ${res.sentCount} 个 Bot，正在自动清理旧规则`)
           } else {
-            showToast(`成功 ${res.sentCount} 个，失败 ${res.failedCount} 个（详见列表）`)
+            showToast(`成功 ${res.sentCount} 个，失败 ${res.failedCount} 个（详见上方状态）`)
           }
         } catch (err) {
           for (const slug of targets) deliveryState.set(slug, { status: 'err', error: errMsg(err) })
           showToast(`发送失败：${errMsg(err)}`)
         } finally {
           sending = false
-          renderBotRows(listEl)
-          syncSendControls()
+          refreshModalChrome()
         }
       })
 
@@ -2169,6 +2582,10 @@ function openBotGuideModal(payload) {
           showToast('复制失败，请手动选中上方文字复制')
         }
       })
+
+      return () => {
+        uiState.onBotMcpRefreshed = null
+      }
     }
   })
 }
@@ -2827,7 +3244,8 @@ appEl.addEventListener('click', async (e) => {
 
   if (action === 'open-bot-guide') {
     if (uiState.editor) closePopover()
-    openBotGuideModal(payload)
+    const preselectSlug = target.getAttribute('data-preselect-bot') || null
+    openBotGuideModal(payload, { preselectSlug })
     return
   }
 
@@ -3059,15 +3477,66 @@ appEl.addEventListener('click', async (e) => {
   }
 
   if (action === 'reset-bot-override') {
-    try {
-      const res = await callWorker('ams.resetBotOverride', { botSlug: uiState.selectedBot })
-      uiState.editor = null
-      hidePopoverDom()
-      applyPayload(res)
-      showToast('已恢复全部通用默认')
-    } catch (err) {
-      showToast(errMsg(err))
-    }
+    const botSlug = uiState.selectedBot
+    const prevOv = state.botOverrides?.[botSlug]
+    const overrideCount = Object.keys(prevOv?.overrides || {}).length
+    if (!prevOv || overrideCount === 0) return
+    const pills = buildBotPills(state, catalog)
+    const botInfo = pills.find((p) => p.slug === botSlug)
+    const botName = botInfo?.name || botSlug
+    const snapshotCopy = JSON.parse(JSON.stringify(prevOv))
+
+    openModal({
+      title: `恢复「${botName}」的通用默认规则？`,
+      bodyHtml: `
+        <div class="confirm-copy">
+          将重置该 Bot 对 <strong>${overrideCount} 条通用路由规则</strong> 的单独定制，恢复为沿用「通用路由规则」。
+        </div>
+        <div class="field-hint">
+          你为「${escapeHtml(botName)}」单独添加的专属规则会被完整保留，不会被删除；确认后 8 秒内也支持一键撤回。
+        </div>
+      `,
+      footHtml: `
+        <span></span>
+        <div class="dialog-foot-right">
+          <button type="button" class="btn btn--secondary" id="m-cancel">取消</button>
+          <button type="button" class="btn btn--danger" id="m-confirm-reset">确认恢复</button>
+        </div>
+      `,
+      onMount({ foot, close }) {
+        foot.querySelector('#m-cancel').addEventListener('click', close)
+        foot.querySelector('#m-confirm-reset').addEventListener('click', async () => {
+          close()
+          try {
+            const res = await callWorker('ams.resetBotOverride', {
+              botSlug,
+              keepCustomRoutes: true
+            })
+            uiState.editor = null
+            hidePopoverDom()
+            applyPayload(res)
+            showToast(`已恢复 ${overrideCount} 项通用默认规则`, {
+              actionLabel: '撤回',
+              duration: 8000,
+              onAction: async () => {
+                try {
+                  const restored = await callWorker('ams.restoreBotOverride', {
+                    botSlug,
+                    config: snapshotCopy
+                  })
+                  applyPayload(restored)
+                  showToast('已撤回，恢复之前的定制规则')
+                } catch (err) {
+                  showToast(`撤回失败：${errMsg(err)}`)
+                }
+              }
+            })
+          } catch (err) {
+            showToast(errMsg(err))
+          }
+        })
+      }
+    })
   }
 })
 
@@ -3154,6 +3623,14 @@ window.addEventListener('resize', () => {
   if (uiState.editor) closePopover()
 })
 
+// Auto re-detect online Bot MCP status whenever the user opens or switches back to the panel
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) void triggerSilentBotMcpRefresh()
+})
+window.addEventListener('focus', () => {
+  void triggerSilentBotMcpRefresh()
+})
+
 /* ---------------- Bootstrap ---------------- */
 
 async function init() {
@@ -3169,6 +3646,7 @@ async function init() {
     const payload = await callWorker('ams.bootstrap')
     applyPayload(payload)
     void loadBotAvatars()
+    void triggerSilentBotMcpRefresh({ force: true })
   } catch (err) {
     appEl.innerHTML = `
       <div class="loading-screen">

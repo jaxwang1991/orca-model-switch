@@ -2,6 +2,7 @@
 
 import type {
   BootstrapPayload,
+  BotOverrideConfig,
   PluginState,
   ResolvedBotRouting,
   TaskRoute,
@@ -41,6 +42,8 @@ declare module 'orca' {
     'ams.bootstrap': { output: BootstrapPayload }
     /** Runs local discovery (`orca agent installed/models`, `orca bot list` + read-only `~/.orca/bots` scan). */
     'ams.refreshCatalog': { output: BootstrapPayload }
+    /** Fast lightweight refresh of online bots and each bot's host MCP status (skips slow model catalog probes). */
+    'ams.refreshBotMcpStatus': { output: BootstrapPayload }
     /** Creates or updates a global task route (primary + optional fallback). */
     'ams.upsertGlobalRoute': {
       input: { route: Omit<TaskRoute, 'id'> & { id?: string } }
@@ -87,9 +90,14 @@ declare module 'orca' {
       input: { botSlug: string; routeId: string }
       output: BootstrapPayload
     }
-    /** Removes a bot override entry completely so it returns to clean default inheritance. */
+    /** Resets a bot's universal-rule overrides (keeping exclusive customRoutes when keepCustomRoutes is true). */
     'ams.resetBotOverride': {
-      input: { botSlug: string }
+      input: { botSlug: string; keepCustomRoutes?: boolean }
+      output: BootstrapPayload
+    }
+    /** Restores a full BotOverrideConfig snapshot (used for Undo after resetting universal overrides). */
+    'ams.restoreBotOverride': {
+      input: { botSlug: string; config: BotOverrideConfig | null }
       output: BootstrapPayload
     }
     /** Toggles master background quota monitoring for per-task auto-fallbacks. */

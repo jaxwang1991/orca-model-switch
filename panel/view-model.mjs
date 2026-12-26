@@ -116,7 +116,7 @@ export const BOT_PROMPT_SNIPPET = [
   '   - 删除 `MEMORY.md` 中的旧条目时，请务必按 Orca 规范执行 `orca bot memory forget --fact \'<原条目全文>\'`（直接编辑该文件会被 Orca 自动还原）；若 `memory/` 下有专门存放旧模型路由表的独立文件，请一并删除或清空相关章节。',
   '',
   '2. 写入唯一的新派遣规则：',
-  '   - 在 `SOUL.md` 中仅保留这一条唯一权威规则：每次使用 `orca orchestration worker-start` 派遣新 worker 前，必须先调用内置 MCP 工具 `agent-model-switch` 的 `get_worker_routing`（传入当前 Bot 名称与本次任务类型/简述），严格按实时返回的当前生效 `--agent`、`--model`、`--effort` 派单；若首选调用报错、限流或额度不足，按工具返回的备选兜底参数降级执行。',
+  '   - 在 `SOUL.md` 中仅保留这一条唯一权威规则：每次使用 `orca orchestration worker-start` 派遣新 worker 前，必须先调用内置 MCP 服务 `agent-model-switch`（在部分会话中可能带有后缀，如 `agent-model-switch_xxxx`）的 `get_worker_routing` 工具（传入当前 Bot 名称与本次任务类型/简述），严格按实时返回的当前生效 `--agent`、`--model`、`--effort` 派单；若首选调用报错、限流或额度不足，按工具返回的备选兜底参数降级执行。',
   '',
   '3. 完成后简短汇报：',
   '   - 列出你已删除的旧规则/旧记忆条目，确认单一新规则已生效，并试调一次 `get_worker_routing` 验证工具通畅。'
@@ -403,6 +403,56 @@ export function getActiveBots(catalog) {
   return (catalog?.bots || []).filter((b) => b.reachable !== false && b.paused !== true)
 }
 
+/**
+ * Classifies a bot's live readiness to use Model Switch for Orca:
+ * - 'needs-mcp': Orca's "Your MCP servers" (hostMcpServers) is off and plugin MCP isn't attached.
+ * - 'connected': Bot has plugin MCP accessible AND has been notified with the migration prompt.
+ * - 'needs-notify': Bot has plugin MCP accessible (or status unknown) and has not been notified yet.
+ */
+export function getBotConnectionStatus(bot, state) {
+  if (!bot) return 'needs-notify'
+  if (bot.hasPluginMcp === false) return 'needs-mcp'
+  const notifiedAt = state?.botNotifiedAt?.[bot.slug]
+  if (typeof notifiedAt === 'number' && notifiedAt > 0) return 'connected'
+  return 'needs-notify'
+}
+
+const BOT_CONN_SORT_RANK = {
+  connected: 0,
+  'needs-notify': 1,
+  'needs-mcp': 2
+}
+
+/** Sorts bots into: connected (top) -> needs-notify (middle) -> needs-mcp (bottom). */
+export function sortBotsByConnectionStatus(bots, state) {
+  return [...(bots || [])].sort((a, b) => {
+    const ra = BOT_CONN_SORT_RANK[getBotConnectionStatus(a, state)] ?? 1
+    const rb = BOT_CONN_SORT_RANK[getBotConnectionStatus(b, state)] ?? 1
+    if (ra !== rb) return ra - rb
+    return String(a.name || a.slug).localeCompare(String(b.name || b.slug), 'zh-CN')
+  })
+}
+
+export function summarizeBotConnections(state, catalog) {
+  const bots = getActiveBots(catalog)
+  let connected = 0
+  let needsNotify = 0
+  let needsMcp = 0
+  for (const bot of bots) {
+    const st = getBotConnectionStatus(bot, state)
+    if (st === 'connected') connected += 1
+    else if (st === 'needs-mcp') needsMcp += 1
+    else needsNotify += 1
+  }
+  return {
+    total: bots.length,
+    connected,
+    needsNotify,
+    needsMcp,
+    mcpReadyCount: bots.length - needsMcp
+  }
+}
+
 export function countBotCustomizations(state, botSlug) {
   const ov = state?.botOverrides?.[botSlug]
   if (!ov) return 0
@@ -429,6 +479,9 @@ export function buildBotPills(state, catalog) {
       id: bot.id || null,
       avatar: bot.avatar || null,
       reachable: bot.reachable,
+      hostMcpEnabled: bot.hostMcpEnabled ?? null,
+      hasPluginMcp: bot.hasPluginMcp ?? null,
+      connectionStatus: getBotConnectionStatus(bot, state),
       customized: countBotCustomizations(state, bot.slug) > 0
     })
   }

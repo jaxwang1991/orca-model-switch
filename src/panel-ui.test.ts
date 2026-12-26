@@ -13,12 +13,16 @@ import {
   formatModelProviderSub,
   formatShortModelName,
   getActiveBots,
+  getBotConnectionStatus,
   GLOBAL_SCOPE,
   parseBotAvatarSpec,
   providerLogoKey,
-  resolveRouteEffectiveSlot
+  resolveRouteEffectiveSlot,
+  sortBotsByConnectionStatus,
+  summarizeBotConnections
 } from '../panel/view-model.mjs'
 import { DEFAULT_QUOTA_WINDOWS } from './auto-switch'
+import { parseBotToolsMcpStatus } from './discovery'
 import { buildDefaultState } from './routing'
 import type { CatalogSnapshot } from './types'
 
@@ -173,4 +177,61 @@ test('view-model builds active bot pills, parses avatars/logos, and defaults quo
   assert.equal(activePills.some((p) => p.slug === 'active-bot'), true)
   assert.equal(activePills.some((p) => p.slug === 'closed-bot'), false)
   assert.equal(activePills.some((p) => p.slug === 'paused-bot'), false)
+})
+
+test('bot MCP readiness parsing and 3-state connection classification work accurately', () => {
+  assert.deepEqual(
+    parseBotToolsMcpStatus({ result: { hostMcpServers: true, own: [], inherited: [] } }),
+    { hostMcpEnabled: true, hasPluginMcp: true }
+  )
+  assert.deepEqual(
+    parseBotToolsMcpStatus({ result: { hostMcpServers: false, own: [], inherited: [{ name: '1password' }] } }),
+    { hostMcpEnabled: false, hasPluginMcp: false }
+  )
+  assert.deepEqual(
+    parseBotToolsMcpStatus({
+      result: { hostMcpServers: false, own: [{ name: 'agent-model-switch' }], inherited: [] }
+    }),
+    { hostMcpEnabled: false, hasPluginMcp: true }
+  )
+
+  const state = buildDefaultState(CATALOG, 1700000000000)
+  state.botNotifiedAt = {
+    'bot-connected': 1700000100000,
+    'bot-nomcp': 1700000100000
+  }
+  const catWithMcp: CatalogSnapshot = {
+    ...CATALOG,
+    bots: [
+      { slug: 'bot-connected', id: 'b1', name: 'Bot A', agent: 'antigravity', reachable: true, paused: false, hostMcpEnabled: true, hasPluginMcp: true },
+      { slug: 'bot-notify', id: 'b2', name: 'Bot B', agent: 'antigravity', reachable: true, paused: false, hostMcpEnabled: true, hasPluginMcp: true },
+      { slug: 'bot-nomcp', id: 'b3', name: 'Bot C', agent: 'antigravity', reachable: true, paused: false, hostMcpEnabled: false, hasPluginMcp: false }
+    ]
+  }
+
+  assert.equal(getBotConnectionStatus(catWithMcp.bots[0], state), 'connected')
+  assert.equal(getBotConnectionStatus(catWithMcp.bots[1], state), 'needs-notify')
+  // Even if previously notified, missing host MCP MUST classify as needs-mcp
+  assert.equal(getBotConnectionStatus(catWithMcp.bots[2], state), 'needs-mcp')
+
+  const summary = summarizeBotConnections(state, catWithMcp)
+  assert.deepEqual(summary, {
+    total: 3,
+    connected: 1,
+    needsNotify: 1,
+    needsMcp: 1,
+    mcpReadyCount: 2
+  })
+
+  const pills = buildBotPills(state, catWithMcp)
+  assert.equal(pills.find((p) => p.slug === 'bot-connected')?.connectionStatus, 'connected')
+  assert.equal(pills.find((p) => p.slug === 'bot-notify')?.connectionStatus, 'needs-notify')
+  assert.equal(pills.find((p) => p.slug === 'bot-nomcp')?.connectionStatus, 'needs-mcp')
+
+  const unsorted = [catWithMcp.bots[2], catWithMcp.bots[1], catWithMcp.bots[0]]
+  const sorted = sortBotsByConnectionStatus(unsorted, state)
+  assert.deepEqual(
+    sorted.map((b) => b.slug),
+    ['bot-connected', 'bot-notify', 'bot-nomcp']
+  )
 })

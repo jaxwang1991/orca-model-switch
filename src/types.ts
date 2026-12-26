@@ -38,6 +38,10 @@ export type DiscoveredBot = {
   reachable?: boolean
   /** Whether the bot is currently paused in Orca. */
   paused?: boolean
+  /** Whether Orca's "Your MCP servers" (hostMcpServers) toggle is enabled for this bot (`null` if unknown). */
+  hostMcpEnabled?: boolean | null
+  /** Whether this bot can currently see the `agent-model-switch` MCP server (`hostMcpEnabled` or explicitly attached). */
+  hasPluginMcp?: boolean | null
 }
 
 export type QuotaWindowDescriptor = {

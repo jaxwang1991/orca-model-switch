@@ -13,7 +13,7 @@ import { resolveBotRouting } from './routing'
 import type { ResolvedBotRouting, ResolvedTaskRoute, RuntimeMirrorSnapshot } from './types'
 
 export const MCP_SERVER_NAME = 'agent-model-switch'
-export const MCP_SERVER_VERSION = '1.0.0'
+export const MCP_SERVER_VERSION = '1.0.1'
 
 export const MCP_TOOLS = [
   {
@@ -172,14 +172,29 @@ export function handleMcpJsonRpc(
   request: JsonRpcRequest,
   snapshot: RuntimeMirrorSnapshot | null
 ): JsonRpcResponse | null {
-  const id = request.id ?? null
-
-  if (request.method === 'notifications/initialized' || request.method === 'notifications/cancelled') {
+  if (!request || typeof request !== 'object' || typeof request.method !== 'string' || !request.method) {
     return null
   }
+  const hasId = Object.prototype.hasOwnProperty.call(request, 'id') && request.id !== undefined
+  if (!hasId || request.method.startsWith('notifications/')) {
+    return null
+  }
+  const id = request.id ?? null
 
-  if (request.method === 'ping') {
+  if (request.method === 'ping' || request.method === 'logging/setLevel') {
     return { jsonrpc: '2.0', id, result: {} }
+  }
+
+  if (request.method === 'resources/list') {
+    return { jsonrpc: '2.0', id, result: { resources: [] } }
+  }
+
+  if (request.method === 'resources/templates/list') {
+    return { jsonrpc: '2.0', id, result: { resourceTemplates: [] } }
+  }
+
+  if (request.method === 'prompts/list') {
+    return { jsonrpc: '2.0', id, result: { prompts: [] } }
   }
 
   if (request.method === 'initialize') {
@@ -753,9 +768,14 @@ function readSnapshot() {
 }
 
 function handleRequest(req) {
+  if (!req || typeof req !== 'object' || typeof req.method !== 'string' || !req.method) return null
+  const hasId = Object.prototype.hasOwnProperty.call(req, 'id') && req.id !== undefined
+  if (!hasId || req.method.startsWith('notifications/')) return null
   const id = req.id ?? null
-  if (req.method === 'notifications/initialized' || req.method === 'notifications/cancelled') return null
-  if (req.method === 'ping') return { jsonrpc: '2.0', id, result: {} }
+  if (req.method === 'ping' || req.method === 'logging/setLevel') return { jsonrpc: '2.0', id, result: {} }
+  if (req.method === 'resources/list') return { jsonrpc: '2.0', id, result: { resources: [] } }
+  if (req.method === 'resources/templates/list') return { jsonrpc: '2.0', id, result: { resourceTemplates: [] } }
+  if (req.method === 'prompts/list') return { jsonrpc: '2.0', id, result: { prompts: [] } }
   if (req.method === 'initialize') {
     const v = typeof req.params?.protocolVersion === 'string' && req.params.protocolVersion ? req.params.protocolVersion : '2024-11-05'
     return {
@@ -849,8 +869,18 @@ function dispatchRawJson(text) {
     return
   }
   if (!req || typeof req !== 'object') return
-  const res = handleRequest(req)
-  if (res !== null) writeMessage(res)
+  try {
+    const res = handleRequest(req)
+    if (res !== null) writeMessage(res)
+  } catch (err) {
+    if (Object.prototype.hasOwnProperty.call(req, 'id') && req.id !== undefined) {
+      writeMessage({
+        jsonrpc: '2.0',
+        id: req.id ?? null,
+        error: { code: -32603, message: err instanceof Error ? err.message : String(err) }
+      })
+    }
+  }
 }
 
 function drainBuffer() {
@@ -889,6 +919,8 @@ function drainBuffer() {
     dispatchRawJson(body)
   }
 }
+
+process.stdout.on('error', () => {})
 
 process.stdin.on('data', (chunk) => {
   buffer = Buffer.concat([buffer, Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)])

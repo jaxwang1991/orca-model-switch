@@ -543,6 +543,101 @@ function mergeLiveBots(
   return merged
 }
 
+export function parseBotToolsMcpStatus(raw: unknown): {
+  hostMcpEnabled: boolean | null
+  hasPluginMcp: boolean | null
+} {
+  if (!raw || typeof raw !== 'object') {
+    return { hostMcpEnabled: null, hasPluginMcp: null }
+  }
+  const res = ((raw as { result?: unknown }).result ?? raw) as {
+    hostMcpServers?: unknown
+    own?: Array<{ name?: unknown }>
+    inherited?: Array<{ name?: unknown }>
+  }
+  if (!res || typeof res !== 'object') {
+    return { hostMcpEnabled: null, hasPluginMcp: null }
+  }
+
+  const hostMcpEnabled =
+    typeof res.hostMcpServers === 'boolean' ? res.hostMcpServers : null
+
+  const matchesPlugin = (list: unknown): boolean => {
+    if (!Array.isArray(list)) return false
+    return list.some((item) => {
+      if (!item || typeof item !== 'object') return false
+      const name = typeof (item as { name?: unknown }).name === 'string'
+        ? (item as { name: string }).name.toLowerCase()
+        : ''
+      return name === 'agent-model-switch' || name.startsWith('agent-model-switch_')
+    })
+  }
+
+  const hasExplicit = matchesPlugin(res.own) || matchesPlugin(res.inherited)
+  const hasPluginMcp =
+    hasExplicit || hostMcpEnabled === true
+      ? true
+      : hostMcpEnabled === false
+        ? false
+        : null
+
+  return { hostMcpEnabled, hasPluginMcp }
+}
+
+async function enrichBotsWithMcpStatus(
+  bots: DiscoveredBot[],
+  deps: DiscoveryDeps,
+  previousBots?: DiscoveredBot[]
+): Promise<DiscoveredBot[]> {
+  const prevBySlug = new Map<string, DiscoveredBot>()
+  for (const b of previousBots ?? []) {
+    prevBySlug.set(b.slug, b)
+  }
+
+  return Promise.all(
+    bots.map(async (b) => {
+      if (b.reachable === false || b.paused === true) {
+        return b
+      }
+      const queryName = b.name || b.slug
+      try {
+        const raw = await deps.runOrcaJson(
+          ['bot', 'tools', '--bot', queryName, '--json'],
+          6_000
+        )
+        const parsed = parseBotToolsMcpStatus(raw)
+        if (parsed.hasPluginMcp !== null || parsed.hostMcpEnabled !== null) {
+          return {
+            ...b,
+            hostMcpEnabled: parsed.hostMcpEnabled,
+            hasPluginMcp: parsed.hasPluginMcp
+          }
+        }
+      } catch {
+        // Non-fatal: fall back to previously known status or null
+      }
+      const prev = prevBySlug.get(b.slug)
+      return {
+        ...b,
+        hostMcpEnabled: prev?.hostMcpEnabled ?? b.hostMcpEnabled ?? null,
+        hasPluginMcp: prev?.hasPluginMcp ?? b.hasPluginMcp ?? null
+      }
+    })
+  )
+}
+
+export async function refreshBotMcpStatuses(
+  deps: DiscoveryDeps,
+  previousBots?: DiscoveredBot[]
+): Promise<DiscoveredBot[]> {
+  const [botsRes, botListRes] = await Promise.all([
+    deps.discoverBots().catch(() => previousBots ?? []),
+    deps.runOrcaJson(['bot', 'list', '--json'], 8_000).catch(() => null)
+  ])
+  const mergedBots = mergeLiveBots(botsRes, botListRes)
+  return enrichBotsWithMcpStatus(mergedBots, deps, previousBots)
+}
+
 export async function refreshFullCatalog(
   deps: DiscoveryDeps,
   previous?: CatalogSnapshot | null
@@ -571,10 +666,11 @@ export async function refreshFullCatalog(
   const agents = parsedAgents.length > 0 ? parsedAgents : (previous?.agents ?? [])
   const quotaWindows = mergeQuotaWindowDescriptors(quotaRes.readings)
   const mergedBots = mergeLiveBots(botsRes, botListRes)
+  const enrichedBots = await enrichBotsWithMcpStatus(mergedBots, deps, previous?.bots)
 
   return {
     agents,
-    bots: mergedBots,
+    bots: enrichedBots,
     quotaWindows: quotaWindows.length > 0 ? quotaWindows : DEFAULT_QUOTA_WINDOWS,
     fetchedAt: Date.now(),
     lastError: errors.length > 0 ? errors.join('; ') : null

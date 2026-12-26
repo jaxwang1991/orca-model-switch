@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "agent-model-switch",
   "name": "Model Switch for Orca",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Manage per-bot and per-task primary & fallback worker model policies across Orca providers, with zero-intrusion MCP lookup and per-task quota failover.",
   "engines": {
     "orca": ">=1.4.300"

@@ -341,12 +341,27 @@ test('standalone MCP server serves live primary & fallback routing over stdio', 
       })
       assert.equal((initRes.result as { serverInfo: { name: string } }).serverInfo.name, 'agent-model-switch')
 
+      // Notifications (no id) MUST produce zero stdout replies (JSON-RPC 2.0) —
+      // previously replying with id:null error broke Antigravity MCP clients on notifications/roots/list_changed.
+      child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`)
+      child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/roots/list_changed' })}\n`)
+      child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/custom_ping' })}\n`)
+
+      const resList = await sendAndWait({ jsonrpc: '2.0', id: 10, method: 'resources/list' })
+      assert.equal(resList.id, 10)
+      assert.deepEqual((resList.result as { resources: unknown[] }).resources, [])
+
+      const promptList = await sendAndWait({ jsonrpc: '2.0', id: 11, method: 'prompts/list' })
+      assert.equal(promptList.id, 11)
+      assert.deepEqual((promptList.result as { prompts: unknown[] }).prompts, [])
+
       const callRes = await sendAndWait({
         jsonrpc: '2.0',
         id: 2,
         method: 'tools/call',
         params: { name: 'get_worker_routing', arguments: { bot: '架构师 Bot', task: 'main-dev' } }
       })
+      assert.equal(callRes.id, 2)
       const sc1 = (callRes.result as { structuredContent: { matchedRoute: { activeSlot: string; agent: string; fallback: { agent: string } } } }).structuredContent
       assert.equal(sc1.matchedRoute.activeSlot, 'primary')
       assert.equal(sc1.matchedRoute.agent, 'codex')

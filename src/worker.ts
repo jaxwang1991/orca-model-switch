@@ -14,6 +14,7 @@ import {
 import {
   createDefaultDiscoveryDeps,
   fetchQuotaReadings,
+  refreshBotMcpStatuses,
   refreshFullCatalog,
   type DiscoveryDeps
 } from './discovery'
@@ -94,6 +95,7 @@ export function createWorkerActivate(customDeps?: Partial<DiscoveryDeps>) {
     let pollTimer: ReturnType<typeof setInterval> | null = null
     let quotaCheckInFlight = false
     let refreshInFlight: Promise<BootstrapPayload> | null = null
+    let botMcpRefreshInFlight: Promise<BootstrapPayload> | null = null
 
     async function readSettings() {
       let pollSeconds = 60
@@ -214,6 +216,23 @@ export function createWorkerActivate(customDeps?: Partial<DiscoveryDeps>) {
       return refreshInFlight
     }
 
+    async function runBotMcpRefresh(): Promise<BootstrapPayload> {
+      if (refreshInFlight) return refreshInFlight
+      if (botMcpRefreshInFlight) return botMcpRefreshInFlight
+      botMcpRefreshInFlight = (async () => {
+        const nextBots = await refreshBotMcpStatuses(deps, catalog.bots)
+        const changed = JSON.stringify(nextBots) !== JSON.stringify(catalog.bots)
+        if (changed) {
+          catalog = { ...catalog, bots: nextBots }
+          await persistAndBroadcast({ saveCatalog: true })
+        }
+        return currentPayload()
+      })().finally(() => {
+        botMcpRefreshInFlight = null
+      })
+      return botMcpRefreshInFlight
+    }
+
     async function configurePollTimer() {
       if (pollTimer) {
         clearInterval(pollTimer)
@@ -271,6 +290,11 @@ export function createWorkerActivate(customDeps?: Partial<DiscoveryDeps>) {
     orca.panels.handle('ams.refreshCatalog', async () => {
       await ready
       return runCatalogRefresh()
+    })
+
+    orca.panels.handle('ams.refreshBotMcpStatus', async () => {
+      await ready
+      return runBotMcpRefresh()
     })
 
     orca.panels.handle('ams.upsertGlobalRoute', async ({ route }) => {
@@ -511,19 +535,62 @@ export function createWorkerActivate(customDeps?: Partial<DiscoveryDeps>) {
       return currentPayload()
     })
 
-    orca.panels.handle('ams.resetBotOverride', async ({ botSlug }) => {
+    orca.panels.handle('ams.resetBotOverride', async ({ botSlug, keepCustomRoutes }) => {
       await ready
+      const prev = state.botOverrides[botSlug]
       const next = { ...state.botOverrides }
-      delete next[botSlug]
       const nextRouteStates = { ...state.autoMonitor.routeStates }
-      const prefix = `bot::${botSlug}::`
-      for (const k of Object.keys(nextRouteStates)) {
-        if (k.startsWith(prefix)) delete nextRouteStates[k]
+
+      if (keepCustomRoutes && prev) {
+        const prefix = `bot::${botSlug}::override::`
+        for (const k of Object.keys(nextRouteStates)) {
+          if (k.startsWith(prefix)) delete nextRouteStates[k]
+        }
+        if ((prev.customRoutes || []).length > 0) {
+          next[botSlug] = {
+            ...prev,
+            inheritGlobal: true,
+            overrides: {}
+          }
+        } else {
+          delete next[botSlug]
+        }
+      } else {
+        delete next[botSlug]
+        const prefix = `bot::${botSlug}::`
+        for (const k of Object.keys(nextRouteStates)) {
+          if (k.startsWith(prefix)) delete nextRouteStates[k]
+        }
       }
+
       state = {
         ...state,
         botOverrides: next,
         autoMonitor: { ...state.autoMonitor, routeStates: nextRouteStates },
+        updatedAt: Date.now()
+      }
+      await persistAndBroadcast()
+      return currentPayload()
+    })
+
+    orca.panels.handle('ams.restoreBotOverride', async ({ botSlug, config }) => {
+      await ready
+      const next = { ...state.botOverrides }
+      if (!config) {
+        delete next[botSlug]
+      } else {
+        next[botSlug] = {
+          botSlug,
+          botId: config.botId ?? null,
+          botName: config.botName || botSlug,
+          inheritGlobal: config.inheritGlobal !== false,
+          overrides: config.overrides || {},
+          customRoutes: Array.isArray(config.customRoutes) ? config.customRoutes : []
+        }
+      }
+      state = {
+        ...state,
+        botOverrides: next,
         updatedAt: Date.now()
       }
       await persistAndBroadcast()
