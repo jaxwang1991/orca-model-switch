@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "agent-model-switch",
   "name": "Model Switch for Orca",
-  "version": "1.0.2",
+  "version": "1.1.0",
   "description": "Manage per-bot and per-task primary & fallback worker model policies across Orca providers, with zero-intrusion MCP lookup and per-task quota failover.",
   "author": {
     "name": "jaxwang1991",
@@ -56,18 +56,30 @@
     "commands": [
       {
         "id": "agent-model-switch.checkQuotaNow",
-        "title": "Model Switch: 立即检查额度并评估备选切换"
+        "title": "Model Switch: Check Quotas & Evaluate Auto-Failover Now"
       },
       {
         "id": "agent-model-switch.refreshCatalog",
-        "title": "Model Switch: 刷新本机供应商模型与 Bot 列表"
+        "title": "Model Switch: Refresh Local Providers, Models & Bots"
       }
     ],
     "settings": [
       {
+        "key": "language",
+        "title": "Display Language",
+        "description": "Auto-detect from Orca's UI language (auto), or force English (en) / Simplified Chinese (zh-CN).",
+        "type": "string",
+        "enum": [
+          "auto",
+          "en",
+          "zh-CN"
+        ],
+        "default": "auto"
+      },
+      {
         "key": "autoSwitchPollSeconds",
-        "title": "额度监控检查间隔（秒）",
-        "description": "开启额度超阈值自动切备选后，后台轮询供应商额度使用率的时间间隔。",
+        "title": "Quota Poll Interval (seconds)",
+        "description": "How often to check provider quota usage in the background for automatic fallback switching.",
         "type": "integer",
         "default": 60,
         "minimum": 30,
@@ -75,8 +87,8 @@
       },
       {
         "key": "notifyOnAutoSwitch",
-        "title": "自动切备选时显示桌面通知",
-        "description": "当任务达到额度阈值自动切到备选模型或自动恢复首选时，发送系统通知提醒。",
+        "title": "Desktop Notifications on Auto-Switch",
+        "description": "Show a desktop notification when a task automatically switches to its fallback model or restores primary.",
         "type": "boolean",
         "default": true
       }

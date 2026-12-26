@@ -2,18 +2,22 @@
 // Talks exclusively to src/worker.ts via window.orca.plugin.request / on('ams.updated').
 
 import {
-  BOT_PROMPT_SNIPPET,
+  formatWindowLabelLocalized,
+  getLanguage,
+  isEnglish,
+  resolveLanguage,
+  setLanguage,
+  t
+} from './i18n.mjs'
+import {
   buildBotPills,
   buildCopyableRouteSources,
-  COMMON_TASK_TEMPLATES,
   countAllActiveFallbacks,
   countBotCustomizations,
   DEFAULT_ERROR_REASONS,
   defaultModelForAgent,
   defaultQuotaTriggerForAgent,
   escapeHtml,
-  FALLBACK_ERROR_OPTIONS,
-  FALLBACK_MODE_DESCRIPTIONS,
   filterModels,
   formatEffortShort,
   formatModelProviderSub,
@@ -23,6 +27,9 @@ import {
   formatTriggerBadgeSummary,
   getActiveBots,
   getBotConnectionStatus,
+  getBotPromptSnippet,
+  getCommonTaskTemplates,
+  getFallbackModeDescription,
   getValidEfforts,
   GLOBAL_SCOPE,
   normalizeFallbackConditions,
@@ -371,7 +378,7 @@ async function triggerSilentBotMcpRefresh({ force = false } = {}) {
 function render() {
   const payload = uiState.payload
   if (!payload) {
-    appEl.innerHTML = '<div class="loading-screen"><span>正在读取模型分工与本机供应商…</span></div>'
+    appEl.innerHTML = `<div class="loading-screen"><span>${escapeHtml(t('app.loading'))}</span></div>`
     return
   }
 
@@ -384,41 +391,41 @@ function render() {
   let statusPillHtml = ''
   if (activeFallbackCount > 0) {
     statusPillHtml = `
-      <button type="button" class="status-pill status-pill--auto status-pill--btn" data-action="open-history-modal" title="当前有 ${activeFallbackCount} 项任务处于备选模型，点击查看记录">
-        <span class="status-dot"></span>${activeFallbackCount} 项已切备选
+      <button type="button" class="status-pill status-pill--auto status-pill--btn" data-action="open-history-modal" title="${escapeHtml(t('status.fallbacksActiveTitle', { count: activeFallbackCount }))}">
+        <span class="status-dot"></span>${escapeHtml(t('status.fallbacksActive', { count: activeFallbackCount }))}
       </button>
     `
   } else if (!mcpReady) {
-    statusPillHtml = '<span class="status-pill status-pill--auto"><span class="status-dot"></span>待同步</span>'
+    statusPillHtml = `<span class="status-pill status-pill--auto"><span class="status-dot"></span>${escapeHtml(t('status.syncing'))}</span>`
   } else if (connStats.total > 0 && connStats.connected === 0 && connStats.needsMcp === connStats.total) {
     statusPillHtml = `
-      <button type="button" class="status-pill status-pill--auto status-pill--btn" data-action="open-bot-guide" title="在线 Bot 均未开启本机 MCP（Bot 设置 › 工具 › 你的 MCP 服务器），点此查看开启步骤">
-        <span class="status-dot"></span>未开 MCP
+      <button type="button" class="status-pill status-pill--auto status-pill--btn" data-action="open-bot-guide" title="${escapeHtml(t('status.noMcpTitle'))}">
+        <span class="status-dot"></span>${escapeHtml(t('status.noMcp'))}
       </button>
     `
   } else if (connStats.total > 0 && connStats.connected === 0) {
     statusPillHtml = `
-      <button type="button" class="status-pill status-pill--auto status-pill--btn" data-action="open-bot-guide" title="${connStats.mcpReadyCount}/${connStats.total} 个 Bot 已开 MCP，点此一键发送规则">
-        <span class="status-dot"></span>待接入 Bot
+      <button type="button" class="status-pill status-pill--auto status-pill--btn" data-action="open-bot-guide" title="${escapeHtml(t('status.pendingBotsTitle', { ready: connStats.mcpReadyCount, total: connStats.total }))}">
+        <span class="status-dot"></span>${escapeHtml(t('status.pendingBots'))}
       </button>
     `
   } else if (connStats.total > 0 && connStats.connected < connStats.total) {
-    const tipParts = [`已接入 ${connStats.connected}/${connStats.total} 个在线 Bot`]
-    if (connStats.needsNotify > 0) tipParts.push(`${connStats.needsNotify} 个待通知`)
-    if (connStats.needsMcp > 0) tipParts.push(`${connStats.needsMcp} 个未开本机 MCP`)
+    const tipParts = [t('status.connectedPartialTip', { connected: connStats.connected, total: connStats.total })]
+    if (connStats.needsNotify > 0) tipParts.push(t('status.tipPending', { count: connStats.needsNotify }))
+    if (connStats.needsMcp > 0) tipParts.push(t('status.tipNoMcp', { count: connStats.needsMcp }))
     statusPillHtml = `
       <button type="button" class="status-pill status-pill--partial status-pill--btn" data-action="open-bot-guide" title="${escapeHtml(tipParts.join(' · '))}">
-        <span class="status-dot"></span>已接入 ${connStats.connected}/${connStats.total}
+        <span class="status-dot"></span>${escapeHtml(t('status.connectedCount', { connected: connStats.connected, total: connStats.total }))}
       </button>
     `
   } else if (connStats.total > 0) {
     statusPillHtml = `
-      <button type="button" class="status-pill status-pill--ok status-pill--btn" data-action="open-bot-guide" title="内置服务已就绪，全部 ${connStats.connected} 个在线 Bot 均已接入">
-        <span class="status-dot"></span>已接入 ${connStats.connected}/${connStats.total}
+      <button type="button" class="status-pill status-pill--ok status-pill--btn" data-action="open-bot-guide" title="${escapeHtml(t('status.connectedAllTitle', { count: connStats.connected }))}">
+        <span class="status-dot"></span>${escapeHtml(t('status.connectedCount', { connected: connStats.connected, total: connStats.total }))}
       </button>
     `
   } else {
-    statusPillHtml = '<span class="status-pill status-pill--ok"><span class="status-dot"></span>服务就绪</span>'
+    statusPillHtml = `<span class="status-pill status-pill--ok"><span class="status-dot"></span>${escapeHtml(t('status.ready'))}</span>`
   }
 
   appEl.innerHTML = `
@@ -426,50 +433,50 @@ function render() {
       <div class="topbar-row">
         <div class="brand">
           <span class="brand-icon">${ICONS.switch}</span>
-          <h1 class="brand-title">模型路由</h1>
+          <h1 class="brand-title">${escapeHtml(t('app.brand'))}</h1>
           ${statusPillHtml}
         </div>
         <div class="topbar-actions">
-          <button type="button" class="ghost-btn" data-action="open-bot-guide" title="一键通知你的 Bot 接入插件并清理旧规则">
+          <button type="button" class="ghost-btn" data-action="open-bot-guide" title="${escapeHtml(t('topbar.connectBotsTitle'))}">
             ${ICONS.plug}
-            <span>接给 Bot</span>
+            <span>${escapeHtml(t('topbar.connectBots'))}</span>
           </button>
           <button
             type="button"
             class="icon-btn"
             data-action="toggle-more-menu"
-            title="额度检查、切换记录与备份"
-            aria-label="更多操作"
+            title="${escapeHtml(t('topbar.moreTitle'))}"
+            aria-label="${escapeHtml(t('topbar.moreAria'))}"
             aria-haspopup="menu"
             aria-expanded="${uiState.moreMenuOpen ? 'true' : 'false'}"
           >
             ${ICONS.more}
           </button>
-          <button type="button" class="icon-btn ${uiState.refreshing ? 'spinning' : ''}" data-action="refresh-catalog" title="重新扫描本机供应商模型与在线 Bot" aria-label="刷新" ${uiState.refreshing ? 'disabled' : ''}>
+          <button type="button" class="icon-btn ${uiState.refreshing ? 'spinning' : ''}" data-action="refresh-catalog" title="${escapeHtml(t('topbar.refreshTitle'))}" aria-label="${escapeHtml(t('topbar.refreshAria'))}" ${uiState.refreshing ? 'disabled' : ''}>
             ${ICONS.refresh}
           </button>
 
           <div class="more-menu" role="menu" ${uiState.moreMenuOpen ? '' : 'hidden'}>
             <button type="button" class="more-menu-item" role="menuitem" data-action="menu-check-quota" ${uiState.checkingQuota ? 'disabled' : ''}>
               ${ICONS.zap}
-              <span>${uiState.checkingQuota ? '正在检查额度…' : '立即检查额度'}</span>
+              <span>${escapeHtml(uiState.checkingQuota ? t('menu.checkingQuota') : t('menu.checkQuota'))}</span>
             </button>
             <button type="button" class="more-menu-item" role="menuitem" data-action="menu-reset-fallbacks" ${activeFallbackCount === 0 ? 'disabled' : ''}>
               ${ICONS.rotate}
-              <span>全部恢复首选模型</span>
+              <span>${escapeHtml(t('menu.resetFallbacks'))}</span>
             </button>
             <button type="button" class="more-menu-item" role="menuitem" data-action="menu-open-history">
               ${ICONS.history}
-              <span>切换记录 (${(state.switchHistory || []).length})</span>
+              <span>${escapeHtml(t('menu.history', { count: (state.switchHistory || []).length }))}</span>
             </button>
             <div class="more-menu-sep" role="separator"></div>
             <button type="button" class="more-menu-item" role="menuitem" data-action="menu-export-json">
               ${ICONS.download}
-              <span>导出配置备份</span>
+              <span>${escapeHtml(t('menu.exportJson'))}</span>
             </button>
             <button type="button" class="more-menu-item" role="menuitem" data-action="menu-import-json">
               ${ICONS.upload}
-              <span>导入配置备份</span>
+              <span>${escapeHtml(t('menu.importJson'))}</span>
             </button>
           </div>
         </div>
@@ -514,8 +521,8 @@ function syncBotBarCollapse() {
   toggleBtn.hidden = false
   toggleBtn.setAttribute('aria-expanded', expanded ? 'true' : 'false')
   toggleBtn.innerHTML = expanded
-    ? `<span>收起 Bot 列表</span>${ICONS.chevronDown}`
-    : `<span>展开其余 ${hiddenCount} 个 Bot</span>${ICONS.chevronDown}`
+    ? `<span>${escapeHtml(t('common.collapse'))}</span>${ICONS.chevronDown}`
+    : `<span>${escapeHtml(t('common.expandMoreBots', { count: hiddenCount }))}</span>${ICONS.chevronDown}`
 }
 
 function formatTriggerBadge(catalog, route, eff, options) {
@@ -524,20 +531,20 @@ function formatTriggerBadge(catalog, route, eff, options) {
   const { editAction, idAttr, idVal, editorKey } = options
   const editing = uiState.editor?.key === editorKey && uiState.editor?.section === 'trigger'
 
-  let label = '切换策略'
-  let title = '点击设置首选 → 备选的切换策略'
+  let label = t('slot.badgeStrategy')
+  let title = t('slot.badgeDefaultTip')
   let activeCls = ''
 
   if (eff.activeSlot === 'fallback') {
-    label = eff.activeSource === 'manual' ? '手动备选' : '已切备选'
-    title = `${eff.activeReason || '当前正在使用备选模型'}（点击修改切换策略）`
+    label = eff.activeSource === 'manual' ? t('slot.badgeForceFallback') : t('slot.badgeActiveFallback')
+    title = t('slot.badgeActiveFallbackTip', { reason: eff.activeReason || t('slot.autoFallbackReason') })
     activeCls = ' trigger-btn--active'
   } else if (fb.mode === 'force-primary') {
-    label = '锁定首选'
-    title = '已锁定首选模型，不自动切换（点击修改切换策略）'
+    label = t('slot.badgeForcePrimary')
+    title = t('slot.badgeForcePrimaryTip')
   } else {
     const summary = formatTriggerBadgeSummary(catalog, fb)
-    label = summary.label || '切换策略'
+    label = summary.label || t('slot.badgeStrategy')
     title = summary.title
   }
 
@@ -565,8 +572,12 @@ function renderDualModelSlots(catalog, route, eff, options) {
   const editingTrigger = uiState.editor?.key === editorKey && uiState.editor?.section === 'trigger'
 
   const priName = formatShortModelName(catalog, route.agent, route.model)
-  const priEffort = formatEffortShort(route.effort) || '默认'
-  const priTitle = `首选：${formatProviderName(catalog, route.agent)} · ${route.model || '未选模型'}${route.effort ? ` · ${route.effort}` : ''}（点击改首选模型与思考强度）`
+  const priEffort = formatEffortShort(route.effort) || t('common.default')
+  const priTitle = t('slot.primaryTitle', {
+    provider: formatProviderName(catalog, route.agent),
+    model: route.model || t('common.noModel'),
+    effort: route.effort ? ` · ${route.effort}` : ''
+  })
 
   const priPillHtml = `
     <button
@@ -578,7 +589,7 @@ function renderDualModelSlots(catalog, route, eff, options) {
       aria-expanded="${editingPrimary ? 'true' : 'false'}"
       title="${escapeHtml(priTitle)}"
     >
-      <span class="slot-tag ${isFallbackActive ? '' : 'slot-tag--primary-active'}" title="${isFallbackActive ? '首选模型（待命）' : '当前生效：首选模型'}">首选</span>
+      <span class="slot-tag ${isFallbackActive ? '' : 'slot-tag--primary-active'}" title="${escapeHtml(isFallbackActive ? t('slot.primaryStandbyTip') : t('slot.primaryActiveTip'))}">${escapeHtml(t('slot.primary'))}</span>
       ${renderProviderLogo(route.agent, 'sm')}
       <span class="slot-model-name">${escapeHtml(priName)}</span>
       <span class="slot-effort">${escapeHtml(priEffort)}</span>
@@ -599,17 +610,22 @@ function renderDualModelSlots(catalog, route, eff, options) {
           data-${idAttr}="${escapeHtml(idVal)}"
           data-slot-section="fallback"
           aria-expanded="${editingFallback ? 'true' : 'false'}"
-          title="点击添加备选模型"
+          title="${escapeHtml(t('slot.addFallbackTitle'))}"
         >
-          + 备选
+          ${escapeHtml(t('slot.addFallback'))}
         </button>
       </div>
     `
   }
 
   const fbName = formatShortModelName(catalog, fb.agent, fb.model)
-  const fbEffort = formatEffortShort(fb.effort) || '默认'
-  const fbTitle = `备选：${formatProviderName(catalog, fb.agent)} · ${fb.model || '未选模型'}${fb.effort ? ` · ${fb.effort}` : ''}${eff.activeReason ? `（${eff.activeReason}）` : ''}（点击改备选模型与思考强度）`
+  const fbEffort = formatEffortShort(fb.effort) || t('common.default')
+  const fbTitle = t('slot.fallbackTitle', {
+    provider: formatProviderName(catalog, fb.agent),
+    model: fb.model || t('common.noModel'),
+    effort: fb.effort ? ` · ${fb.effort}` : '',
+    reason: eff.activeReason ? (isEnglish() ? ` (${eff.activeReason})` : `（${eff.activeReason}）`) : ''
+  })
 
   const fbPillHtml = `
     <div class="slot-fb-group">
@@ -622,7 +638,7 @@ function renderDualModelSlots(catalog, route, eff, options) {
         aria-expanded="${editingFallback ? 'true' : 'false'}"
         title="${escapeHtml(fbTitle)}"
       >
-        <span class="slot-tag ${isFallbackActive ? 'slot-tag--fallback-active' : ''}" title="${isFallbackActive ? '当前生效：备选模型' : '备选模型（待命）'}">备选</span>
+        <span class="slot-tag ${isFallbackActive ? 'slot-tag--fallback-active' : ''}" title="${escapeHtml(isFallbackActive ? t('slot.fallbackActiveTip') : t('slot.fallbackStandbyTip'))}">${escapeHtml(t('slot.fallback'))}</span>
         ${renderProviderLogo(fb.agent, 'sm')}
         <span class="slot-model-name">${escapeHtml(fbName)}</span>
         <span class="slot-effort">${escapeHtml(fbEffort)}</span>
@@ -633,8 +649,8 @@ function renderDualModelSlots(catalog, route, eff, options) {
         data-action="quick-remove-fallback"
         data-scope-mode="${escapeHtml(scopeMode)}"
         data-${idAttr}="${escapeHtml(idVal)}"
-        aria-label="移除备选模型"
-        title="移除备选模型"
+        aria-label="${escapeHtml(t('slot.removeFallback'))}"
+        title="${escapeHtml(t('slot.removeFallback'))}"
       >
         ${ICONS.trash}
       </button>
@@ -650,8 +666,8 @@ function renderDualModelSlots(catalog, route, eff, options) {
         data-action="${editAction}"
         data-${idAttr}="${escapeHtml(idVal)}"
         data-slot-section="trigger"
-        aria-label="设置切换策略"
-        title="点击设置首选 → 备选的切换策略"
+        aria-label="${escapeHtml(t('slot.strategyAria'))}"
+        title="${escapeHtml(t('slot.strategyTitle'))}"
       >
         ${ICONS.arrowRight}
       </button>
@@ -668,10 +684,10 @@ function renderRowMoreMenu({ menuKey, editAction, idAttr, idVal, canEditMeta, ca
       class="route-more-btn"
       data-action="toggle-row-menu"
       data-row-menu-key="${escapeHtml(menuKey)}"
-      aria-label="更多任务操作"
+      aria-label="${escapeHtml(t('row.moreAria'))}"
       aria-haspopup="menu"
       aria-expanded="${isOpen ? 'true' : 'false'}"
-      title="编辑名称描述或删除"
+      title="${escapeHtml(t('row.moreTitle'))}"
     >
       ${ICONS.more}
     </button>
@@ -688,7 +704,7 @@ function renderRowMoreMenu({ menuKey, editAction, idAttr, idVal, canEditMeta, ca
             data-slot-section="meta"
           >
             ${ICONS.edit}
-            <span>编辑名称与描述</span>
+            <span>${escapeHtml(t('row.editMeta'))}</span>
           </button>
         `
           : ''
@@ -704,7 +720,7 @@ function renderRowMoreMenu({ menuKey, editAction, idAttr, idVal, canEditMeta, ca
             data-task-key="${escapeHtml(idVal)}"
           >
             ${ICONS.rotate}
-            <span>恢复通用默认</span>
+            <span>${escapeHtml(t('row.restoreDefault'))}</span>
           </button>
         `
           : ''
@@ -720,7 +736,7 @@ function renderRowMoreMenu({ menuKey, editAction, idAttr, idVal, canEditMeta, ca
             data-route-id="${escapeHtml(idVal)}"
           >
             ${ICONS.trash}
-            <span>删除此任务</span>
+            <span>${escapeHtml(t('row.deleteRoute'))}</span>
           </button>
         `
           : ''
@@ -744,14 +760,14 @@ function renderRoutesView(state, catalog) {
       if (!isGlobalPill) {
         if (conn === 'connected') {
           connDotHtml = '<span class="bot-conn-dot bot-conn-dot--ok" aria-hidden="true"></span>'
-          pillTitle = `${b.name} · 已接入（本机 MCP 已开 · 已发送规则）`
+          pillTitle = t('bot.tipConnected', { name: b.name })
         } else if (conn === 'needs-mcp') {
           connDotHtml = '<span class="bot-conn-dot bot-conn-dot--off" aria-hidden="true"></span>'
-          pillTitle = `${b.name} · 未开本机 MCP（需到 Bot 设置 › 工具 开启「你的 MCP 服务器」）`
+          pillTitle = t('bot.tipNoMcp', { name: b.name })
           extraCls = ' bot-pill--unconnected'
         } else {
           connDotHtml = '<span class="bot-conn-dot bot-conn-dot--warn" aria-hidden="true"></span>'
-          pillTitle = `${b.name} · 本机 MCP 已开，待发送迁移指令`
+          pillTitle = t('bot.tipNeedsNotify', { name: b.name })
         }
       }
       return `
@@ -774,7 +790,7 @@ function renderRoutesView(state, catalog) {
     const routes = state.globalRoutes || []
     const rowsHtml =
       routes.length === 0
-        ? '<div class="empty-box">还没有任务分工，点击下方按钮添加一条</div>'
+        ? `<div class="empty-box">${escapeHtml(t('routes.empty'))}</div>`
         : routes
             .map((r) => {
               const eff = resolveRouteEffectiveSlot(state, `global::${r.taskKey}`, r)
@@ -788,7 +804,7 @@ function renderRoutesView(state, catalog) {
                         ${r.description ? `<span class="route-desc">${escapeHtml(r.description)}</span>` : ''}
                       </div>
                       <div class="route-head-right">
-                        ${r.enabled === false ? '<span class="mini-tag mini-tag--off">已停用</span>' : ''}
+                        ${r.enabled === false ? `<span class="mini-tag mini-tag--off">${escapeHtml(t('routes.tagOff'))}</span>` : ''}
                         ${formatTriggerBadge(catalog, r, eff, {
                           editAction: 'edit-global-route',
                           idAttr: 'route-id',
@@ -821,20 +837,20 @@ function renderRoutesView(state, catalog) {
 
     return `
       <div class="bot-selector">
-        <div class="bot-bar ${uiState.botsExpanded ? '' : 'bot-bar--collapsed'}" id="bot-bar" role="group" aria-label="按 Bot 筛选">${botPillsHtml}</div>
+        <div class="bot-bar ${uiState.botsExpanded ? '' : 'bot-bar--collapsed'}" id="bot-bar" role="group" aria-label="${escapeHtml(t('scope.filterAria'))}">${botPillsHtml}</div>
         <button type="button" class="bot-expand-btn" id="bot-expand-btn" data-action="toggle-bots-expand" aria-expanded="${uiState.botsExpanded ? 'true' : 'false'}" hidden></button>
       </div>
 
       <div class="group-block">
         <div class="group-header">
-          <span class="group-title">点模型框改首选 / 备选，点条件胶囊或 → 调切换策略</span>
+          <span class="group-title">${escapeHtml(t('routes.hint'))}</span>
         </div>
         <div class="group-card">${rowsHtml}</div>
       </div>
 
       <button type="button" class="add-row-btn" data-action="add-global-route">
         ${ICONS.plus}
-        <span>添加任务路由规则</span>
+        <span>${escapeHtml(t('routes.addUniversal'))}</span>
       </button>
     `
   }
@@ -871,7 +887,7 @@ function renderRoutesView(state, catalog) {
                 <div class="route-head">
                   <div class="route-head-left">
                     <span class="route-title">${escapeHtml(r.label)}</span>
-                    ${ov ? '<span class="mini-tag mini-tag--override">已定制</span>' : ''}
+                    ${ov ? `<span class="mini-tag mini-tag--override">${escapeHtml(t('routes.tagOverride'))}</span>` : ''}
                     ${r.description ? `<span class="route-desc">${escapeHtml(r.description)}</span>` : ''}
                   </div>
                   <div class="route-head-right">
@@ -921,7 +937,7 @@ function renderRoutesView(state, catalog) {
             <div class="route-head">
               <div class="route-head-left">
                 <span class="route-title">${escapeHtml(r.label)}</span>
-                <span class="mini-tag mini-tag--custom">专属</span>
+                <span class="mini-tag mini-tag--custom">${escapeHtml(t('routes.tagCustom'))}</span>
                 ${r.description ? `<span class="route-desc">${escapeHtml(r.description)}</span>` : ''}
               </div>
               <div class="route-head-right">
@@ -958,20 +974,20 @@ function renderRoutesView(state, catalog) {
   const botConn = currentBot.connectionStatus || getBotConnectionStatus(currentBot, state)
   const botConnChipHtml =
     botConn === 'connected'
-      ? `<button type="button" class="bot-conn-chip bot-conn-chip--ok" data-action="open-bot-guide" data-preselect-bot="${escapeHtml(currentBot.slug)}" title="该 Bot 已开启本机 MCP 并收到路由规则，点击可重新发送"><span class="bot-conn-chip-dot"></span>已接入</button>`
+      ? `<button type="button" class="bot-conn-chip bot-conn-chip--ok" data-action="open-bot-guide" data-preselect-bot="${escapeHtml(currentBot.slug)}" title="${escapeHtml(t('bot.chipConnectedTitle'))}"><span class="bot-conn-chip-dot"></span>${escapeHtml(t('bot.chipConnected'))}</button>`
       : botConn === 'needs-mcp'
-        ? `<button type="button" class="bot-conn-chip bot-conn-chip--off" data-action="open-bot-guide" data-preselect-bot="${escapeHtml(currentBot.slug)}" title="尚未在 Orca 中为该 Bot 开启本机 MCP"><span class="bot-conn-chip-dot"></span>未开 MCP</button>`
-        : `<button type="button" class="bot-conn-chip bot-conn-chip--warn" data-action="open-bot-guide" data-preselect-bot="${escapeHtml(currentBot.slug)}" title="本机 MCP 已开，点击一键发送迁移指令"><span class="bot-conn-chip-dot"></span>待通知</button>`
+        ? `<button type="button" class="bot-conn-chip bot-conn-chip--off" data-action="open-bot-guide" data-preselect-bot="${escapeHtml(currentBot.slug)}" title="${escapeHtml(t('bot.chipNoMcpTitle'))}"><span class="bot-conn-chip-dot"></span>${escapeHtml(t('bot.chipNoMcp'))}</button>`
+        : `<button type="button" class="bot-conn-chip bot-conn-chip--warn" data-action="open-bot-guide" data-preselect-bot="${escapeHtml(currentBot.slug)}" title="${escapeHtml(t('bot.chipPendingTitle'))}"><span class="bot-conn-chip-dot"></span>${escapeHtml(t('bot.chipPending'))}</button>`
 
   const botSetupBannerHtml =
     botConn === 'needs-mcp'
       ? `
       <div class="bot-mcp-guide bot-mcp-guide--off">
         <div class="bot-mcp-guide-top">
-          <span class="bot-mcp-guide-title">「${escapeHtml(currentBot.name)}」未开启本机 MCP，暂无法读取路由规则</span>
+          <span class="bot-mcp-guide-title">${escapeHtml(t('bot.bannerNoMcpTitle', { name: currentBot.name }))}</span>
         </div>
         <div class="bot-mcp-guide-desc">
-          请在 Orca 左侧点开该 Bot → <strong>Bot 设置 › 工具</strong>（Bot settings › Tools）→ 开启 <strong>你的 MCP 服务器</strong>（Your MCP servers），开启后切回本面板会自动检测生效。
+          ${t('bot.bannerNoMcpDesc')}
         </div>
       </div>
     `
@@ -979,8 +995,8 @@ function renderRoutesView(state, catalog) {
         ? `
       <div class="bot-mcp-guide bot-mcp-guide--ready">
         <div class="bot-mcp-guide-top">
-          <span class="bot-mcp-guide-title">本机 MCP 已开启，还差一步把迁移指令发给「${escapeHtml(currentBot.name)}」</span>
-          <button type="button" class="bot-mcp-guide-btn bot-mcp-guide-btn--primary" data-action="open-bot-guide" data-preselect-bot="${escapeHtml(currentBot.slug)}">去发送</button>
+          <span class="bot-mcp-guide-title">${escapeHtml(t('bot.bannerReadyTitle', { name: currentBot.name }))}</span>
+          <button type="button" class="bot-mcp-guide-btn bot-mcp-guide-btn--primary" data-action="open-bot-guide" data-preselect-bot="${escapeHtml(currentBot.slug)}">${escapeHtml(t('bot.bannerReadyBtn'))}</button>
         </div>
       </div>
     `
@@ -990,12 +1006,12 @@ function renderRoutesView(state, catalog) {
 
   return `
     <div class="bot-selector">
-      <div class="bot-bar ${uiState.botsExpanded ? '' : 'bot-bar--collapsed'}" id="bot-bar" role="group" aria-label="按 Bot 筛选">${botPillsHtml}</div>
+      <div class="bot-bar ${uiState.botsExpanded ? '' : 'bot-bar--collapsed'}" id="bot-bar" role="group" aria-label="${escapeHtml(t('scope.filterAria'))}">${botPillsHtml}</div>
       <button type="button" class="bot-expand-btn" id="bot-expand-btn" data-action="toggle-bots-expand" aria-expanded="${uiState.botsExpanded ? 'true' : 'false'}" hidden></button>
     </div>
 
     <div class="inherit-strip">
-      <div class="inherit-seg" role="group" aria-label="规则继承模式">
+      <div class="inherit-seg" role="group" aria-label="${escapeHtml(t('inherit.aria'))}">
         <button
           type="button"
           class="inherit-seg-btn"
@@ -1003,7 +1019,7 @@ function renderRoutesView(state, catalog) {
           data-inherit="true"
           aria-pressed="${inheritGlobal ? 'true' : 'false'}"
         >
-          沿用通用路由规则
+          ${escapeHtml(t('inherit.follow'))}
         </button>
         <button
           type="button"
@@ -1012,7 +1028,7 @@ function renderRoutesView(state, catalog) {
           data-inherit="false"
           aria-pressed="${!inheritGlobal ? 'true' : 'false'}"
         >
-          仅用专属规则
+          ${escapeHtml(t('inherit.exclusive'))}
         </button>
       </div>
       <div class="inherit-strip-right">
@@ -1027,7 +1043,7 @@ function renderRoutesView(state, catalog) {
         ? `
         <div class="group-block">
           <div class="group-card">
-            ${inheritedRowsHtml || '<div class="empty-box">还没有通用路由规则</div>'}
+            ${inheritedRowsHtml || `<div class="empty-box">${escapeHtml(t('routes.emptyUniversal'))}</div>`}
           </div>
         </div>
       `
@@ -1039,7 +1055,7 @@ function renderRoutesView(state, catalog) {
         ? `
         <div class="group-block">
           <div class="group-header">
-            <span class="group-title">${escapeHtml(currentBot.name)} 的专属规则</span>
+            <span class="group-title">${escapeHtml(t('routes.botExclusiveTitle', { name: currentBot.name }))}</span>
           </div>
           <div class="group-card">${customRowsHtml}</div>
         </div>
@@ -1049,7 +1065,7 @@ function renderRoutesView(state, catalog) {
 
     <button type="button" class="add-row-btn" data-action="add-bot-custom">
       ${ICONS.plus}
-      <span>添加仅「${escapeHtml(currentBot.name)}」的任务路由规则</span>
+      <span>${escapeHtml(t('routes.addBotExclusive', { name: currentBot.name }))}</span>
     </button>
 
     ${
@@ -1057,7 +1073,7 @@ function renderRoutesView(state, catalog) {
         ? `
         <div class="bot-reset-footer">
           <button type="button" class="text-link-btn text-link-btn--danger" data-action="reset-bot-override">
-            恢复通用默认（重置 ${overrideCount} 项已定制规则）
+            ${escapeHtml(t('routes.resetUniversalBtn', { count: overrideCount }))}
           </button>
         </div>
       `
@@ -1099,7 +1115,7 @@ function buildProviderPillsHtml(catalog, selectedAgent, attrName) {
 }
 
 function buildEffortPillsHtml(catalog, agentId, modelId, selectedEffort, attrName) {
-  const efforts = [{ value: '', label: '默认' }, ...getValidEfforts(catalog, agentId, modelId)]
+  const efforts = [{ value: '', label: t('common.default') }, ...getValidEfforts(catalog, agentId, modelId)]
   if (selectedEffort && !efforts.some((e) => e.value === selectedEffort)) {
     efforts.push({ value: selectedEffort, label: formatEffortShort(selectedEffort) })
   }
@@ -1122,7 +1138,7 @@ function buildEffortPillsHtml(catalog, agentId, modelId, selectedEffort, attrNam
 function buildModelListHtml(catalog, agentId, selectedModel, filterText, attrName) {
   const list = filterModels(catalog, agentId, filterText).slice(0, 120)
   if (list.length === 0) {
-    return '<div class="empty-box" style="padding:12px;">没有匹配的模型，可直接在下方输入框填写</div>'
+    return `<div class="empty-box" style="padding:12px;">${escapeHtml(t('pop.noModelMatch'))}</div>`
   }
   return list
     .map((m) => {
@@ -1147,13 +1163,13 @@ function buildModelListHtml(catalog, agentId, selectedModel, filterText, attrNam
 
 function renderSelectedSummaryPill(catalog, agentId, modelId, effort, options = {}) {
   if (options.disabled) {
-    return '<span class="slot-selected-pill slot-selected-pill--muted">未启用</span>'
+    return `<span class="slot-selected-pill slot-selected-pill--muted">${escapeHtml(t('common.disabled'))}</span>`
   }
   const shortName = formatShortModelName(catalog, agentId, modelId)
-  const effortText = formatEffortShort(effort) || '默认'
+  const effortText = formatEffortShort(effort) || t('common.default')
   const warnCls = options.warn ? ' slot-selected-pill--warn' : ''
   return `
-    <span class="slot-selected-pill${warnCls}" title="${escapeHtml(formatProviderName(catalog, agentId))} · ${escapeHtml(modelId || '未选模型')}">
+    <span class="slot-selected-pill${warnCls}" title="${escapeHtml(formatProviderName(catalog, agentId))} · ${escapeHtml(modelId || t('common.noModel'))}">
       ${renderProviderLogo(agentId, 'sm')}
       <span class="slot-selected-name">${escapeHtml(shortName)}</span>
       <span class="slot-selected-effort">${escapeHtml(effortText)}</span>
@@ -1374,8 +1390,8 @@ function syncTemplateGridCollapse() {
   toggleBtn.hidden = false
   toggleBtn.setAttribute('aria-expanded', expanded ? 'true' : 'false')
   toggleBtn.innerHTML = expanded
-    ? `<span>收起</span>${ICONS.chevronDown}`
-    : `<span>展开其余 ${hiddenCount} 个</span>${ICONS.chevronDown}`
+    ? `<span>${escapeHtml(t('common.collapse'))}</span>${ICONS.chevronDown}`
+    : `<span>${escapeHtml(t('common.expandMoreItems', { count: hiddenCount }))}</span>${ICONS.chevronDown}`
 }
 
 function renderPopover({ resetBodyScroll = false } = {}) {
@@ -1399,11 +1415,12 @@ function renderPopover({ resetBodyScroll = false } = {}) {
     quotaWindows
       .map((w) => {
         const k = `${w.provider}::${w.window}`
-        return `<option value="${escapeHtml(k)}" ${k === selectedKey ? 'selected' : ''}>${escapeHtml(w.label)}</option>`
+        return `<option value="${escapeHtml(k)}" ${k === selectedKey ? 'selected' : ''}>${escapeHtml(formatWindowLabelLocalized(w))}</option>`
       })
       .join('')
 
-  const templatesHtml = COMMON_TASK_TEMPLATES.map((tpl) => {
+  const templates = getCommonTaskTemplates()
+  const templatesHtml = templates.map((tpl) => {
     const active = draft.label.trim() === tpl.label
     return `
       <button
@@ -1421,7 +1438,7 @@ function renderPopover({ resetBodyScroll = false } = {}) {
   const templateBoxHtml = `
     <div class="template-box">
       <div class="field-label">
-        <span>常用分工（点选即填）</span>
+        <span>${escapeHtml(t('pop.templatesTitle'))}</span>
         <button
           type="button"
           class="template-toggle-btn"
@@ -1438,75 +1455,72 @@ function renderPopover({ resetBodyScroll = false } = {}) {
   let html = ''
 
   if (section === 'primary') {
-    // 1) Pure instant-save Primary model picker (no footer / no cancel-save)
     html = `
       <div class="pop-head">
         <div class="pop-head-left">
-          <span class="slot-role-badge slot-role-badge--primary">当前首选</span>
+          <span class="slot-role-badge slot-role-badge--primary">${escapeHtml(t('pop.currentPrimary'))}</span>
           <span class="pop-summary-wrap" id="ed-pri-summary">
             ${renderSelectedSummaryPill(catalog, draft.agent, draft.model, draft.effort)}
           </span>
         </div>
-        <button type="button" class="icon-btn" data-ed-action="cancel" aria-label="关闭">${ICONS.close}</button>
+        <button type="button" class="icon-btn" data-ed-action="cancel" aria-label="${escapeHtml(t('common.close'))}">${ICONS.close}</button>
       </div>
       <div class="pop-body">
         <div class="pill-group" id="ed-agent-pills">${buildProviderPillsHtml(catalog, draft.agent, 'ed-pick-agent')}</div>
-        <input id="ed-model-search" class="input" type="search" value="${escapeHtml(ed.primaryFilter)}" placeholder="搜模型关键词，如 sol / deepseek / neon" />
+        <input id="ed-model-search" class="input" type="search" value="${escapeHtml(ed.primaryFilter)}" placeholder="${escapeHtml(t('pop.searchModel'))}" />
         <div class="model-list" id="ed-model-list">${buildModelListHtml(catalog, draft.agent, draft.model, ed.primaryFilter, 'ed-pick-model')}</div>
         <div class="field">
-          <div class="field-label">思考强度</div>
+          <div class="field-label">${escapeHtml(t('pop.effort'))}</div>
           <div class="pill-group" id="ed-effort-pills">${buildEffortPillsHtml(catalog, draft.agent, draft.model, draft.effort, 'ed-pick-effort')}</div>
         </div>
       </div>
     `
   } else if (section === 'fallback') {
-    // 2) Pure instant-save Fallback model picker (mirrors Primary, no tabs / no footer)
     html = `
       <div class="pop-head">
         <div class="pop-head-left">
-          <span class="slot-role-badge slot-role-badge--secondary">当前备选</span>
+          <span class="slot-role-badge slot-role-badge--secondary">${escapeHtml(t('pop.currentFallback'))}</span>
           <span class="pop-summary-wrap" id="ed-fb-summary">
             ${renderSelectedSummaryPill(catalog, draft.fbAgent, draft.fbModel, draft.fbEffort, {
               warn: draft.fbMode === 'force-fallback'
             })}
           </span>
         </div>
-        <button type="button" class="icon-btn" data-ed-action="cancel" aria-label="关闭">${ICONS.close}</button>
+        <button type="button" class="icon-btn" data-ed-action="cancel" aria-label="${escapeHtml(t('common.close'))}">${ICONS.close}</button>
       </div>
       <div class="pop-body">
         <div class="pill-group" id="ed-fb-agent-pills">${buildProviderPillsHtml(catalog, draft.fbAgent, 'ed-pick-fb-agent')}</div>
-        <input id="ed-fb-model-search" class="input" type="search" value="${escapeHtml(ed.secondaryFilter)}" placeholder="搜备选模型关键词" />
+        <input id="ed-fb-model-search" class="input" type="search" value="${escapeHtml(ed.secondaryFilter)}" placeholder="${escapeHtml(t('pop.searchModel'))}" />
         <div class="model-list" id="ed-fb-model-list">${buildModelListHtml(catalog, draft.fbAgent, draft.fbModel, ed.secondaryFilter, 'ed-pick-fb-model')}</div>
         <div class="field">
-          <div class="field-label">思考强度</div>
+          <div class="field-label">${escapeHtml(t('pop.effort'))}</div>
           <div class="pill-group" id="ed-fb-effort-pills">${buildEffortPillsHtml(catalog, draft.fbAgent, draft.fbModel, draft.fbEffort, 'ed-pick-fb-effort')}</div>
         </div>
       </div>
     `
   } else if (section === 'trigger') {
-    // 3) Natural-language Switch Strategy builder: direct numeric input, unified AND/OR quota & schedule rules, zero redundant restore sliders
     const isManualMode = draft.fbMode !== 'auto'
-    const modeDesc = FALLBACK_MODE_DESCRIPTIONS[draft.fbMode] || FALLBACK_MODE_DESCRIPTIONS.auto
+    const modeDesc = getFallbackModeDescription(draft.fbMode)
     const conds = Array.isArray(draft.fbConditions) ? draft.fbConditions : []
 
     const condRowsHtml =
       conds.length === 0
-        ? '<div class="empty-box" style="padding:10px;">暂未添加自动切换条件，点下方「+」添加</div>'
+        ? `<div class="empty-box" style="padding:10px;">${escapeHtml(t('pop.noConditions'))}</div>`
         : conds
             .map((cond, idx) => {
               const prefixHtml =
                 idx === 0
-                  ? '<span class="cond-prefix">当</span>'
-                  : `<button type="button" class="cond-joiner-btn ${cond.joiner === 'and' ? 'cond-joiner-btn--and' : ''}" data-ed-c-joiner="${idx}" title="点击切换「或 / 且」">${cond.joiner === 'and' ? '且' : '或'}</button>`
+                  ? `<span class="cond-prefix">${escapeHtml(t('pop.condWhen'))}</span>`
+                  : `<button type="button" class="cond-joiner-btn ${cond.joiner === 'and' ? 'cond-joiner-btn--and' : ''}" data-ed-c-joiner="${idx}" title="${escapeHtml(t('pop.condJoinerTitle'))}">${escapeHtml(cond.joiner === 'and' ? t('pop.condAnd') : t('pop.condOr'))}</button>`
 
               const typeSelectHtml = `
-                <select class="cond-select cond-select--type" data-ed-c-type="${idx}" aria-label="条件类型">
-                  <option value="quota" ${cond.type === 'quota' ? 'selected' : ''}>额度</option>
-                  <option value="schedule" ${cond.type === 'schedule' ? 'selected' : ''}>时段</option>
+                <select class="cond-select cond-select--type" data-ed-c-type="${idx}" aria-label="${escapeHtml(t('pop.condTypeAria'))}">
+                  <option value="quota" ${cond.type === 'quota' ? 'selected' : ''}>${escapeHtml(t('pop.condTypeQuota'))}</option>
+                  <option value="schedule" ${cond.type === 'schedule' ? 'selected' : ''}>${escapeHtml(t('pop.condTypeSchedule'))}</option>
                 </select>
               `
 
-              const removeBtnHtml = `<button type="button" class="icon-btn" data-ed-c-remove="${idx}" aria-label="删除此条件" title="删除此条件">${ICONS.close}</button>`
+              const removeBtnHtml = `<button type="button" class="icon-btn" data-ed-c-remove="${idx}" aria-label="${escapeHtml(t('pop.condRemove'))}" title="${escapeHtml(t('pop.condRemove'))}">${ICONS.close}</button>`
 
               if (cond.type === 'schedule') {
                 return `
@@ -1514,18 +1528,18 @@ function renderPopover({ resetBodyScroll = false } = {}) {
                     <div class="cond-rule-row">
                       ${prefixHtml}
                       ${typeSelectHtml}
-                      <select class="cond-select cond-select--grow" data-ed-c-days="${idx}" aria-label="生效日期">
-                        <option value="all" ${cond.days === 'all' ? 'selected' : ''}>每天</option>
-                        <option value="weekdays" ${cond.days === 'weekdays' ? 'selected' : ''}>工作日 (周一至五)</option>
-                        <option value="weekends" ${cond.days === 'weekends' ? 'selected' : ''}>周末 (周六、日)</option>
+                      <select class="cond-select cond-select--grow" data-ed-c-days="${idx}" aria-label="${escapeHtml(t('pop.condDaysAria'))}">
+                        <option value="all" ${cond.days === 'all' ? 'selected' : ''}>${escapeHtml(t('pop.daysAll'))}</option>
+                        <option value="weekdays" ${cond.days === 'weekdays' ? 'selected' : ''}>${escapeHtml(t('pop.daysWeekdays'))}</option>
+                        <option value="weekends" ${cond.days === 'weekends' ? 'selected' : ''}>${escapeHtml(t('pop.daysWeekends'))}</option>
                       </select>
                       ${removeBtnHtml}
                     </div>
                     <div class="cond-rule-row">
-                      <input type="time" class="cond-time-input" value="${escapeHtml(cond.startTime || '09:00')}" data-ed-c-start="${idx}" aria-label="开始时间" />
-                      <span class="field-hint">至</span>
-                      <input type="time" class="cond-time-input" value="${escapeHtml(cond.endTime || '18:00')}" data-ed-c-end="${idx}" aria-label="结束时间" />
-                      <span class="field-hint">时切备选</span>
+                      <input type="time" class="cond-time-input" value="${escapeHtml(cond.startTime || '09:00')}" data-ed-c-start="${idx}" />
+                      <span class="field-hint">${escapeHtml(t('pop.condTo'))}</span>
+                      <input type="time" class="cond-time-input" value="${escapeHtml(cond.endTime || '18:00')}" data-ed-c-end="${idx}" />
+                      <span class="field-hint">${escapeHtml(t('pop.condSwitchSuffix'))}</span>
                     </div>
                   </div>
                 `
@@ -1541,13 +1555,13 @@ function renderPopover({ resetBodyScroll = false } = {}) {
                   <div class="cond-rule-row">
                     ${prefixHtml}
                     ${typeSelectHtml}
-                    <select class="cond-select cond-select--grow" data-ed-c-window="${idx}" aria-label="监控窗口">${buildWindowOptionsHtml(`${cond.provider}::${cond.window}`)}</select>
+                    <select class="cond-select cond-select--grow" data-ed-c-window="${idx}" aria-label="${escapeHtml(t('pop.condWindowAria'))}">${buildWindowOptionsHtml(`${cond.provider}::${cond.window}`)}</select>
                     ${removeBtnHtml}
                   </div>
                   <div class="cond-rule-row">
-                    <select class="cond-select cond-select--metric" data-ed-c-metric="${idx}" aria-label="计算口径">
-                      <option value="remaining" ${isRem ? 'selected' : ''}>剩余 ≤</option>
-                      <option value="used" ${!isRem ? 'selected' : ''}>已用 ≥</option>
+                    <select class="cond-select cond-select--metric" data-ed-c-metric="${idx}" aria-label="${escapeHtml(t('pop.condMetricAria'))}">
+                      <option value="remaining" ${isRem ? 'selected' : ''}>${escapeHtml(t('pop.metricRemaining'))}</option>
+                      <option value="used" ${!isRem ? 'selected' : ''}>${escapeHtml(t('pop.metricUsed'))}</option>
                     </select>
                     <label class="cond-num-wrap">
                       <input
@@ -1558,11 +1572,11 @@ function renderPopover({ resetBodyScroll = false } = {}) {
                         step="1"
                         value="${numVal}"
                         data-ed-c-num="${idx}"
-                        aria-label="阈值百分比"
+                        aria-label="${escapeHtml(t('pop.condThresholdAria'))}"
                       />
                       <span class="cond-num-unit">%</span>
                     </label>
-                    <span class="cond-eq-text">时切备选</span>
+                    <span class="cond-eq-text">${escapeHtml(t('pop.condSwitchSuffix'))}</span>
                   </div>
                 </div>
               `
@@ -1575,14 +1589,14 @@ function renderPopover({ resetBodyScroll = false } = {}) {
         : conds.length === 0
           ? `
             <div class="cond-add-bar">
-              <button type="button" class="cond-add-btn" data-ed-add-cond="or:quota">${ICONS.plus}<span>添加额度条件</span></button>
-              <button type="button" class="cond-add-btn" data-ed-add-cond="or:schedule">${ICONS.plus}<span>添加时段条件</span></button>
+              <button type="button" class="cond-add-btn" data-ed-add-cond="or:quota">${ICONS.plus}<span>${escapeHtml(t('pop.addQuotaCond'))}</span></button>
+              <button type="button" class="cond-add-btn" data-ed-add-cond="or:schedule">${ICONS.plus}<span>${escapeHtml(t('pop.addScheduleCond'))}</span></button>
             </div>
           `
           : `
             <div class="cond-add-bar">
-              <button type="button" class="cond-add-btn" data-ed-add-cond="or:quota">${ICONS.plus}<span>或 条件</span></button>
-              <button type="button" class="cond-add-btn" data-ed-add-cond="and:quota">${ICONS.plus}<span>且 条件</span></button>
+              <button type="button" class="cond-add-btn" data-ed-add-cond="or:quota">${ICONS.plus}<span>${escapeHtml(t('pop.addOrCond'))}</span></button>
+              <button type="button" class="cond-add-btn" data-ed-add-cond="and:quota">${ICONS.plus}<span>${escapeHtml(t('pop.addAndCond'))}</span></button>
             </div>
           `
 
@@ -1590,17 +1604,17 @@ function renderPopover({ resetBodyScroll = false } = {}) {
       <div class="pop-head">
         <div class="pop-head-left">
           <span class="slot-badge slot-badge--secondary" aria-hidden="true">${ICONS.strategy}</span>
-          <span class="pop-title-text">切换策略 · ${escapeHtml(draft.label || '任务')}</span>
+          <span class="pop-title-text">${escapeHtml(t('pop.strategyTitle', { name: draft.label || t('pop.taskFallbackName') }))}</span>
         </div>
-        <button type="button" class="icon-btn" data-ed-action="cancel" aria-label="关闭">${ICONS.close}</button>
+        <button type="button" class="icon-btn" data-ed-action="cancel" aria-label="${escapeHtml(t('common.close'))}">${ICONS.close}</button>
       </div>
       <div class="pop-body">
         <div class="field">
-          <div class="field-label">切换方式</div>
+          <div class="field-label">${escapeHtml(t('pop.switchMode'))}</div>
           <div class="pill-group" id="ed-fb-mode-pills">
-            <button type="button" class="pick-pill" data-ed-pick-fb-mode="auto" aria-pressed="${draft.fbMode === 'auto' ? 'true' : 'false'}">按条件自动切</button>
-            <button type="button" class="pick-pill" data-ed-pick-fb-mode="force-fallback" aria-pressed="${draft.fbMode === 'force-fallback' ? 'true' : 'false'}">立即用备选</button>
-            <button type="button" class="pick-pill" data-ed-pick-fb-mode="force-primary" aria-pressed="${draft.fbMode === 'force-primary' ? 'true' : 'false'}">锁定首选</button>
+            <button type="button" class="pick-pill" data-ed-pick-fb-mode="auto" aria-pressed="${draft.fbMode === 'auto' ? 'true' : 'false'}">${escapeHtml(t('pop.modeAuto'))}</button>
+            <button type="button" class="pick-pill" data-ed-pick-fb-mode="force-fallback" aria-pressed="${draft.fbMode === 'force-fallback' ? 'true' : 'false'}">${escapeHtml(t('pop.modeForceFallback'))}</button>
+            <button type="button" class="pick-pill" data-ed-pick-fb-mode="force-primary" aria-pressed="${draft.fbMode === 'force-primary' ? 'true' : 'false'}">${escapeHtml(t('pop.modeForcePrimary'))}</button>
           </div>
           <div class="mode-hint ${isManualMode ? 'mode-hint--manual' : ''}">${escapeHtml(modeDesc)}</div>
         </div>
@@ -1608,62 +1622,57 @@ function renderPopover({ resetBodyScroll = false } = {}) {
         <div class="trigger-conditions ${isManualMode ? 'trigger-conditions--muted' : ''}">
           <div class="field">
             <div class="field-label">
-              <span>切换条件</span>
+              <span>${escapeHtml(t('pop.conditionsTitle'))}</span>
             </div>
             <div class="cond-list">${condRowsHtml}</div>
             ${addBarHtml}
-            <span class="cond-summary-note">${isManualMode ? '当前为手动模式，下方条件暂不生效' : '满足上述条件时自动切备选，不再满足时自动切回首选'}</span>
+            <span class="cond-summary-note">${escapeHtml(isManualMode ? (isEnglish() ? 'Manual mode active — rules below are paused' : '当前为手动模式，下方条件暂不生效') : t('pop.condAutoRestoreHint'))}</span>
           </div>
 
           <div class="fallback-footnote">
-            异常兜底：除上述条件外，当首选模型遇到触发限流（429）、额度不足、接口报错或响应超时等异常情况时，Bot 也会自动降级切换到备选模型。
+            ${escapeHtml(t('pop.condErrorFallbackNote'))}
           </div>
         </div>
       </div>
     `
   } else if (section === 'meta') {
-    // 3) Floating Task Name & Description editor (opened from row ⋯ menu)
     html = `
       <div class="pop-head">
         <div class="pop-head-left">
-          <span class="pop-title-text">编辑任务路由规则</span>
+          <span class="pop-title-text">${escapeHtml(t('pop.metaTitle'))}</span>
         </div>
-        <button type="button" class="icon-btn" data-ed-action="cancel" aria-label="关闭">${ICONS.close}</button>
+        <button type="button" class="icon-btn" data-ed-action="cancel" aria-label="${escapeHtml(t('common.close'))}">${ICONS.close}</button>
       </div>
       <div class="pop-body">
         ${templateBoxHtml}
         <div class="field">
           <label class="field-label" for="ed-label">
-            <span>任务名称</span>
-            <span class="field-hint">用于区分这类工作</span>
+            <span>${escapeHtml(t('pop.taskName'))}</span>
           </label>
-          <input id="ed-label" class="input" type="text" value="${escapeHtml(draft.label)}" placeholder="点上方模板，或直接输入名称" />
+          <input id="ed-label" class="input" type="text" value="${escapeHtml(draft.label)}" placeholder="${escapeHtml(t('pop.taskNamePlaceholder'))}" />
         </div>
         <div class="field">
           <label class="field-label" for="ed-desc">
-            <span>包含哪些工作内容</span>
-            <span class="field-hint">写给 Bot 看，用来判断何时选用</span>
+            <span>${escapeHtml(t('pop.taskDesc'))}</span>
           </label>
-          <input id="ed-desc" class="input" type="text" value="${escapeHtml(draft.description)}" placeholder="例如：常规前后端开发、修 Bug、补单测" />
+          <input id="ed-desc" class="input" type="text" value="${escapeHtml(draft.description)}" placeholder="${escapeHtml(t('pop.taskDescPlaceholder'))}" />
         </div>
         <div class="field">
           <label class="field-label" for="ed-notes">
-            <span>特别提醒</span>
-            <span class="field-hint">选填</span>
+            <span>${escapeHtml(t('pop.taskNotes'))}</span>
           </label>
-          <input id="ed-notes" class="input" type="text" value="${escapeHtml(draft.notes)}" placeholder="例如：opencode 指定模型需要传已存在的工作区" />
+          <input id="ed-notes" class="input" type="text" value="${escapeHtml(draft.notes)}" placeholder="${escapeHtml(t('pop.taskNotesPlaceholder'))}" />
         </div>
       </div>
       <div class="pop-foot">
         <span></span>
         <div class="dialog-foot-right">
-          <button type="button" class="btn btn--secondary btn--sm" data-ed-action="cancel">取消</button>
-          <button type="button" class="btn btn--primary btn--sm" data-ed-action="save">保存</button>
+          <button type="button" class="btn btn--secondary btn--sm" data-ed-action="cancel">${escapeHtml(t('common.cancel'))}</button>
+          <button type="button" class="btn btn--primary btn--sm" data-ed-action="save">${escapeHtml(t('common.save'))}</button>
         </div>
       </div>
     `
   } else {
-    // 4) Floating Quick New Task popover (supports creating blank OR copying any task from another Bot / Global)
     const copySources = buildCopyableRouteSources(
       payload.state,
       catalog,
@@ -1677,8 +1686,8 @@ function renderPopover({ resetBodyScroll = false } = {}) {
     const tabsHtml = hasCopySources
       ? `
         <div class="pop-tabs" role="tablist">
-          <button type="button" class="pop-tab" role="tab" data-ed-new-tab="blank" aria-selected="${activeNewTab === 'blank' ? 'true' : 'false'}">新建任务</button>
-          <button type="button" class="pop-tab" role="tab" data-ed-new-tab="copy" aria-selected="${activeNewTab === 'copy' ? 'true' : 'false'}">${isBotCustom ? '从其他 Bot 复制' : '从已有复制'}</button>
+          <button type="button" class="pop-tab" role="tab" data-ed-new-tab="blank" aria-selected="${activeNewTab === 'blank' ? 'true' : 'false'}">${escapeHtml(t('pop.tabBlank'))}</button>
+          <button type="button" class="pop-tab" role="tab" data-ed-new-tab="copy" aria-selected="${activeNewTab === 'copy' ? 'true' : 'false'}">${escapeHtml(t('pop.tabCopy'))}</button>
         </div>
       `
       : ''
@@ -1708,23 +1717,16 @@ function renderPopover({ resetBodyScroll = false } = {}) {
           const hasFb = Boolean(r.fallback?.enabled && r.fallback?.agent)
           const fbName = hasFb ? formatShortModelName(catalog, r.fallback.agent, r.fallback.model) : ''
           const fbEff = hasFb ? formatEffortShort(r.fallback.effort) : ''
-          const tagCls =
-            item.tag === '专属'
-              ? 'mini-tag--custom'
-              : item.tag === '定制'
-                ? 'mini-tag--override'
-                : 'mini-tag--off'
           return `
             <div class="copy-route-card">
               <button
                 type="button"
                 class="copy-route-info"
                 data-ed-copy-load="${escapeHtml(item.uid)}"
-                title="点击载入并微调，含首选/备选与切换策略"
               >
                 <div class="copy-route-title-row">
                   <span class="copy-route-title">${escapeHtml(r.label)}</span>
-                  <span class="mini-tag ${tagCls}">${escapeHtml(item.tag)}</span>
+                  <span class="mini-tag mini-tag--custom">${escapeHtml(item.tag)}</span>
                 </div>
                 <div class="copy-route-models">
                   <span class="copy-route-model-chip">
@@ -1749,9 +1751,8 @@ function renderPopover({ resetBodyScroll = false } = {}) {
                   type="button"
                   class="btn btn--primary btn--sm"
                   data-ed-copy-instant="${escapeHtml(item.uid)}"
-                  title="连同首选、备选和切换策略一键复制"
                 >
-                  复制
+                  ${escapeHtml(t('pop.copyBtn'))}
                 </button>
               </div>
             </div>
@@ -1762,20 +1763,20 @@ function renderPopover({ resetBodyScroll = false } = {}) {
       html = `
         <div class="pop-head">
           <div class="pop-head-left">
-            <span class="pop-title-text">${isBotCustom ? `添加仅「${escapeHtml(botInfo?.name || '')}」的任务路由规则` : '添加任务路由规则'}</span>
+            <span class="pop-title-text">${escapeHtml(isBotCustom ? t('pop.newBotTitle', { name: botInfo?.name || '' }) : t('pop.newUniversalTitle'))}</span>
           </div>
-          <button type="button" class="icon-btn" data-ed-action="cancel" aria-label="关闭">${ICONS.close}</button>
+          <button type="button" class="icon-btn" data-ed-action="cancel" aria-label="${escapeHtml(t('common.close'))}">${ICONS.close}</button>
         </div>
         <div class="pop-body">
           ${tabsHtml}
           <div class="field">
-            <div class="field-label">选择复制来源</div>
+            <div class="field-label">${escapeHtml(t('pop.copySourceTitle'))}</div>
             <div class="copy-source-bar">${sourcePillsHtml}</div>
           </div>
           <div class="field">
             <div class="field-label">
-              <span>选择要复制的任务</span>
-              <span class="field-hint">点「复制」秒建，点行可先修改</span>
+              <span>${escapeHtml(t('pop.copySelectTask'))}</span>
+              <span class="field-hint">${escapeHtml(t('pop.copySelectHint'))}</span>
             </div>
             <div class="copy-route-list">${routesListHtml}</div>
           </div>
@@ -1785,53 +1786,51 @@ function renderPopover({ resetBodyScroll = false } = {}) {
       html = `
         <div class="pop-head">
           <div class="pop-head-left">
-            <span class="pop-title-text">${isBotCustom ? `添加仅「${escapeHtml(botInfo?.name || '')}」的任务路由规则` : '添加任务路由规则'}</span>
+            <span class="pop-title-text">${escapeHtml(isBotCustom ? t('pop.newBotTitle', { name: botInfo?.name || '' }) : t('pop.newUniversalTitle'))}</span>
           </div>
-          <button type="button" class="icon-btn" data-ed-action="cancel" aria-label="关闭">${ICONS.close}</button>
+          <button type="button" class="icon-btn" data-ed-action="cancel" aria-label="${escapeHtml(t('common.close'))}">${ICONS.close}</button>
         </div>
         <div class="pop-body">
           ${tabsHtml}
           ${
             ed.copiedFromName
-              ? `<div class="copied-banner"><span>已载入「${escapeHtml(ed.copiedFromName)}」的配置${draft.fbEnabled ? '（含备选模型与切换策略）' : ''}</span></div>`
+              ? `<div class="copied-banner"><span>${escapeHtml(t('pop.copiedFromBanner', { source: ed.copiedFromName }))}</span></div>`
               : ''
           }
           ${templateBoxHtml}
           <div class="field">
             <label class="field-label" for="ed-label">
-              <span>任务名称</span>
-              <span class="field-hint">如：主力开发、UI 设计</span>
+              <span>${escapeHtml(t('pop.taskName'))}</span>
             </label>
-            <input id="ed-label" class="input" type="text" value="${escapeHtml(draft.label)}" placeholder="输入名称，或点上方常用分工自动填" />
+            <input id="ed-label" class="input" type="text" value="${escapeHtml(draft.label)}" placeholder="${escapeHtml(t('pop.taskNamePlaceholder'))}" />
           </div>
           <div class="field">
             <label class="field-label" for="ed-desc">
-              <span>包含哪些工作内容</span>
-              <span class="field-hint">告诉 Bot 遇到这类活就用下面模型</span>
+              <span>${escapeHtml(t('pop.taskDesc'))}</span>
             </label>
-            <input id="ed-desc" class="input" type="text" value="${escapeHtml(draft.description)}" placeholder="例如：常规前后端开发、修 Bug、补单测" />
+            <input id="ed-desc" class="input" type="text" value="${escapeHtml(draft.description)}" placeholder="${escapeHtml(t('pop.taskDescPlaceholder'))}" />
           </div>
           <div class="field">
             <div class="field-label">
-              <span>首选模型</span>
+              <span>${escapeHtml(t('pop.primaryModel'))}</span>
               <span class="pop-summary-wrap" id="ed-pri-summary">
                 ${renderSelectedSummaryPill(catalog, draft.agent, draft.model, draft.effort)}
               </span>
             </div>
             <div class="pill-group" id="ed-agent-pills">${buildProviderPillsHtml(catalog, draft.agent, 'ed-pick-agent')}</div>
-            <input id="ed-model-search" class="input" type="search" value="${escapeHtml(ed.primaryFilter)}" placeholder="搜模型关键词" />
+            <input id="ed-model-search" class="input" type="search" value="${escapeHtml(ed.primaryFilter)}" placeholder="${escapeHtml(t('pop.searchModel'))}" />
             <div class="model-list" id="ed-model-list">${buildModelListHtml(catalog, draft.agent, draft.model, ed.primaryFilter, 'ed-pick-model')}</div>
           </div>
           <div class="field">
-            <div class="field-label">思考强度</div>
+            <div class="field-label">${escapeHtml(t('pop.effort'))}</div>
             <div class="pill-group" id="ed-effort-pills">${buildEffortPillsHtml(catalog, draft.agent, draft.model, draft.effort, 'ed-pick-effort')}</div>
           </div>
         </div>
         <div class="pop-foot">
-          <span class="field-hint">${draft.fbEnabled ? '将一并创建备选模型与切换策略' : '创建后可点右侧 + 备选'}</span>
+          <span class="field-hint">${escapeHtml(draft.fbEnabled ? (isEnglish() ? 'Includes fallback model & strategy' : '将一并创建备选模型与切换策略') : (isEnglish() ? 'Add a fallback right after creating' : '创建后可点右侧 + 备选'))}</span>
           <div class="dialog-foot-right">
-            <button type="button" class="btn btn--secondary btn--sm" data-ed-action="cancel">取消</button>
-            <button type="button" class="btn btn--primary btn--sm" data-ed-action="save">创建</button>
+            <button type="button" class="btn btn--secondary btn--sm" data-ed-action="cancel">${escapeHtml(t('common.cancel'))}</button>
+            <button type="button" class="btn btn--primary btn--sm" data-ed-action="save">${escapeHtml(t('pop.createTask'))}</button>
           </div>
         </div>
       `
@@ -1934,7 +1933,7 @@ async function savePopoverEditor({ closeOnDone = true, silentToast = false, edit
     } else {
       const label = String(draft.label || '').trim()
       if (!label) {
-        showToast('请选择模板或填写任务名称')
+        showToast(t('toast.needTaskName'))
         return
       }
       const routePayload = {
@@ -1963,7 +1962,7 @@ async function savePopoverEditor({ closeOnDone = true, silentToast = false, edit
       hidePopoverDom()
     }
     applyPayload(res)
-    if (!silentToast) showToast('已保存')
+    if (!silentToast) showToast(t('common.saved'))
   } catch (err) {
     showToast(errMsg(err))
   }
@@ -1975,22 +1974,22 @@ function openHistoryModal(state) {
   const history = state.switchHistory || []
   const rowsHtml =
     history.length === 0
-      ? '<div class="empty-box">暂无备选切换记录</div>'
+      ? `<div class="empty-box">${escapeHtml(t('history.empty'))}</div>`
       : history
           .slice(0, 20)
           .map((item) => {
             const tag =
               item.source === 'auto'
-                ? '自动切备选'
+                ? t('history.auto')
                 : item.source === 'auto-restore'
-                  ? '自动恢复首选'
-                  : '手动切换'
+                  ? t('history.autoRestore')
+                  : t('history.manual')
             const who = item.botName ? `${item.botName} · ${item.routeLabel}` : item.routeLabel
             return `
               <div class="history-row">
                 <div class="history-top">
-                  <span>${tag} · ${escapeHtml(who)}</span>
-                  <span>${formatRelativeTime(item.at)}</span>
+                  <span>${escapeHtml(tag)} · ${escapeHtml(who)}</span>
+                  <span>${escapeHtml(formatRelativeTime(item.at))}</span>
                 </div>
                 <div>${escapeHtml(item.reason)}</div>
               </div>
@@ -1999,12 +1998,12 @@ function openHistoryModal(state) {
           .join('')
 
   openModal({
-    title: '模型切换记录',
+    title: t('history.title'),
     bodyHtml: `<div>${rowsHtml}</div>`,
     footHtml: `
       <span></span>
       <div class="dialog-foot-right">
-        <button type="button" class="btn btn--secondary" id="m-done">关闭</button>
+        <button type="button" class="btn btn--secondary" id="m-done">${escapeHtml(t('common.close'))}</button>
       </div>
     `,
     onMount({ foot, close }) {
@@ -2015,18 +2014,18 @@ function openHistoryModal(state) {
 
 function openImportJsonModal() {
   openModal({
-    title: '导入配置备份',
+    title: t('import.title'),
     bodyHtml: `
       <div class="field">
-        <label class="field-label" for="imp-json">粘贴之前导出的 JSON 备份</label>
-        <textarea id="imp-json" class="textarea" rows="7" placeholder="粘贴配置 JSON 后点击下方导入（同名任务更新，新任务追加）"></textarea>
+        <label class="field-label" for="imp-json">${escapeHtml(t('import.label'))}</label>
+        <textarea id="imp-json" class="textarea" rows="7" placeholder="${escapeHtml(t('import.placeholder'))}"></textarea>
       </div>
     `,
     footHtml: `
       <span></span>
       <div class="dialog-foot-right">
-        <button type="button" class="btn btn--secondary" id="m-cancel">取消</button>
-        <button type="button" class="btn btn--primary" id="m-import">合并导入</button>
+        <button type="button" class="btn btn--secondary" id="m-cancel">${escapeHtml(t('common.cancel'))}</button>
+        <button type="button" class="btn btn--primary" id="m-import">${escapeHtml(t('import.btn'))}</button>
       </div>
     `,
     onMount({ body, foot, close }) {
@@ -2034,14 +2033,14 @@ function openImportJsonModal() {
       foot.querySelector('#m-import').addEventListener('click', async () => {
         const json = body.querySelector('#imp-json').value.trim()
         if (!json) {
-          showToast('请先粘贴备份 JSON')
+          showToast(t('import.needJson'))
           return
         }
         try {
           const res = await callWorker('ams.importJson', { json, replaceAll: false })
           applyPayload({ ...uiState.payload, state: res.state })
           close()
-          showToast(`已导入 ${res.importedRoutes} 条任务分工`)
+          showToast(t('import.done', { count: res.importedRoutes }))
         } catch (err) {
           showToast(errMsg(err))
         }
@@ -2054,7 +2053,8 @@ function openBotGuideModal(initialPayload, options = {}) {
   let curPayload = initialPayload
   const preselectSlug = options.preselectSlug || null
   const deliveryState = new Map()
-  let step = 1 // 1 = select bots, 2 = review & send migration prompt
+  const defaultPrompt = getBotPromptSnippet()
+  let step = 1
   let sending = false
   let rechecking = false
   let sentDone = false
@@ -2092,7 +2092,7 @@ function openBotGuideModal(initialPayload, options = {}) {
   function renderBotRows(container) {
     const { bots, state } = getModalData()
     if (bots.length === 0) {
-      container.innerHTML = `<div class="empty-box">暂未发现运行中的 Bot，可点顶栏刷新按钮重新扫描。</div>`
+      container.innerHTML = `<div class="empty-box">${escapeHtml(t('connect.emptyBots'))}</div>`
       return
     }
     container.innerHTML = bots
@@ -2106,14 +2106,16 @@ function openBotGuideModal(initialPayload, options = {}) {
         let badgeHtml = ''
         let rowTitle = ''
         if (missingMcp) {
-          badgeHtml = `<span class="bot-notify-badge bot-notify-badge--nomcp" title="请到该 Bot 的「Bot 设置 › 工具」打开「你的 MCP 服务器」">未开 MCP</span>`
-          rowTitle = '未开启本机 MCP，无法勾选'
+          badgeHtml = `<span class="bot-notify-badge bot-notify-badge--nomcp" title="${escapeHtml(t('connect.badgeNoMcpTip'))}">${escapeHtml(t('connect.badgeNoMcp'))}</span>`
+          rowTitle = t('connect.rowDisabledNoMcp')
         } else if (conn === 'connected') {
-          const tip = prevNotifiedAt ? `已接入 · 上次通知 ${formatRelativeTime(prevNotifiedAt)}` : '已接入'
-          badgeHtml = `<span class="bot-notify-badge bot-notify-badge--sent" title="${escapeHtml(tip)}">✓ 已接入</span>`
-          rowTitle = '该 Bot 已完成接入，无需重复勾选'
+          const tip = prevNotifiedAt
+            ? t('connect.badgeConnectedTip', { time: formatRelativeTime(prevNotifiedAt) })
+            : t('bot.chipConnected')
+          badgeHtml = `<span class="bot-notify-badge bot-notify-badge--sent" title="${escapeHtml(tip)}">${escapeHtml(t('connect.badgeConnected'))}</span>`
+          rowTitle = t('connect.rowDisabledDone')
         } else {
-          badgeHtml = `<span class="bot-notify-badge bot-notify-badge--ready" title="本机 MCP 已开启，勾选并进入下一步发送迁移指令后即完成接入">MCP 已开 · 待通知</span>`
+          badgeHtml = `<span class="bot-notify-badge bot-notify-badge--ready" title="${escapeHtml(t('connect.badgePendingTip'))}">${escapeHtml(t('connect.badgePending'))}</span>`
         }
 
         const rowCls = !selectable
@@ -2149,14 +2151,18 @@ function openBotGuideModal(initialPayload, options = {}) {
     return `
       <span class="guide-status-left">
         <span class="guide-dot ${mcpOk ? 'guide-dot--ok' : 'guide-dot--warn'}"></span>
-        <span>${mcpOk ? 'MCP 查询服务已就绪' : '查询服务等待同步'}</span>
+        <span>${escapeHtml(mcpOk ? t('connect.mcpReady') : t('connect.mcpWaiting'))}</span>
       </span>
       <span class="guide-status-right">
-        <span class="guide-status-meta">${
+        <span class="guide-status-meta">${escapeHtml(
           rechecking
-            ? '正在检测 Bot 状态…'
-            : `已开 MCP ${stats.mcpReadyCount}/${stats.total} · 已接入 ${stats.connected}/${stats.total}`
-        }</span>
+            ? t('connect.checking')
+            : t('connect.metaCounts', {
+                mcpReady: stats.mcpReadyCount,
+                total: stats.total,
+                connected: stats.connected
+              })
+        )}</span>
       </span>
     `
   }
@@ -2167,12 +2173,12 @@ function openBotGuideModal(initialPayload, options = {}) {
     return `
       <button type="button" class="guide-step ${step === 1 ? 'is-active' : 'is-done'}" data-guide-step="1" ${sending ? 'disabled' : ''}>
         <span class="guide-step-num">${step1Done ? ICONS.check : '1'}</span>
-        <span>选择 Bot</span>
+        <span>${escapeHtml(t('connect.step1'))}</span>
       </button>
       <span class="guide-step-line ${step === 2 ? 'is-active' : ''}" aria-hidden="true"></span>
       <button type="button" class="guide-step ${step === 2 ? 'is-active' : ''}" data-guide-step="2" ${!canGoStep2 || sending ? 'disabled' : ''}>
         <span class="guide-step-num">2</span>
-        <span>发送迁移指令</span>
+        <span>${escapeHtml(t('connect.step2'))}</span>
       </button>
     `
   }
@@ -2183,15 +2189,15 @@ function openBotGuideModal(initialPayload, options = {}) {
     const missingNames = bots
       .filter((b) => b.hasPluginMcp === false)
       .map((b) => b.name)
-      .join('、')
+      .join(isEnglish() ? ', ' : '、')
     return `
       <div class="mcp-enable-guide">
         <div class="mcp-enable-guide-head">
-          <span>有 ${stats.needsMcp} 个 Bot 尚未开启本机 MCP（无法调用插件）</span>
+          <span>${escapeHtml(t('connect.helpHead', { count: stats.needsMcp }))}</span>
         </div>
         <div class="mcp-enable-guide-steps">
-          <div>1. 在 Orca 左侧打开对应 Bot（${escapeHtml(missingNames)}），进入 <strong>Bot 设置 › 工具</strong>（Bot settings › Tools）</div>
-          <div>2. 打开 <strong>你的 MCP 服务器</strong>（Your MCP servers）开关，切回这里会自动检测生效</div>
+          <div>${t('connect.helpStep1', { names: escapeHtml(missingNames) })}</div>
+          <div>${t('connect.helpStep2')}</div>
         </div>
       </div>
     `
@@ -2201,7 +2207,7 @@ function openBotGuideModal(initialPayload, options = {}) {
     const { bots } = getModalData()
     const targets = bots.filter((b) => selectedSlugs.has(b.slug))
     if (targets.length === 0) {
-      return '<div class="empty-box" style="padding:10px;">未选择任何 Bot，请返回上一步勾选</div>'
+      return `<div class="empty-box" style="padding:10px;">${escapeHtml(t('connect.noRecipients'))}</div>`
     }
     const chips = targets
       .map((b) => {
@@ -2209,16 +2215,16 @@ function openBotGuideModal(initialPayload, options = {}) {
         let stateTag = ''
         let chipCls = 'recipient-chip'
         if (live?.status === 'sending') {
-          stateTag = '<span class="recipient-chip-state">发送中…</span>'
+          stateTag = `<span class="recipient-chip-state">${escapeHtml(t('connect.chipSending'))}</span>`
           chipCls += ' recipient-chip--sending'
         } else if (live?.status === 'sent') {
-          stateTag = '<span class="recipient-chip-state">✓ 已发送</span>'
+          stateTag = `<span class="recipient-chip-state">${escapeHtml(t('connect.chipSent'))}</span>`
           chipCls += ' recipient-chip--sent'
         } else if (live?.status === 'err') {
-          stateTag = `<span class="recipient-chip-state" title="${escapeHtml(live.error || '发送失败')}">✗ 失败</span>`
+          stateTag = `<span class="recipient-chip-state" title="${escapeHtml(live.error || '')}">${escapeHtml(t('connect.chipFailed'))}</span>`
           chipCls += ' recipient-chip--err'
         } else if (b.hasPluginMcp === false) {
-          stateTag = '<span class="recipient-chip-state">未开 MCP</span>'
+          stateTag = `<span class="recipient-chip-state">${escapeHtml(t('connect.badgeNoMcp'))}</span>`
           chipCls += ' recipient-chip--warn'
         }
         return `
@@ -2236,7 +2242,7 @@ function openBotGuideModal(initialPayload, options = {}) {
       .filter((x) => x.live?.status === 'err' && x.live.error)
       .map(
         (x) =>
-          `<div class="recipient-err-line">${escapeHtml(x.bot.name)}：${escapeHtml(x.live.error)}</div>`
+          `<div class="recipient-err-line">${escapeHtml(x.bot.name)}: ${escapeHtml(x.live.error)}</div>`
       )
       .join('')
 
@@ -2247,16 +2253,16 @@ function openBotGuideModal(initialPayload, options = {}) {
   }
 
   openModal({
-    title: '一键接给你的 Bot',
+    title: t('connect.title'),
     bodyHtml: `
       <div class="guide-status-bar" id="g-status-bar">${buildStatusBarHtml()}</div>
-      <div class="guide-stepper" id="g-stepper" role="tablist" aria-label="接入步骤">${buildStepperHtml()}</div>
+      <div class="guide-stepper" id="g-stepper" role="tablist">${buildStepperHtml()}</div>
 
       <section class="guide-step-pane" id="g-step-1">
         <div class="field">
           <div class="field-label">
-            <span>选择要接入的 Bot（发一次即可，以后自动生效）</span>
-            <button type="button" class="text-btn" id="g-toggle-all">全选待通知</button>
+            <span>${escapeHtml(t('connect.step1Label'))}</span>
+            <button type="button" class="text-btn" id="g-toggle-all">${escapeHtml(t('connect.selectAllPending'))}</button>
           </div>
           <div class="bot-notify-shell">
             <div class="bot-notify-list" id="g-bot-list"></div>
@@ -2264,8 +2270,8 @@ function openBotGuideModal(initialPayload, options = {}) {
               type="button"
               class="bot-scroll-hint is-hidden"
               id="g-bot-scroll-hint"
-              aria-label="下滑查看更多 Bot"
-              title="下方还有更多 Bot，点击下滑"
+              aria-label="${escapeHtml(t('connect.scrollHintAria'))}"
+              title="${escapeHtml(t('connect.scrollHintTitle'))}"
             >
               ${ICONS.arrowDown}
             </button>
@@ -2278,41 +2284,41 @@ function openBotGuideModal(initialPayload, options = {}) {
       <section class="guide-step-pane" id="g-step-2" hidden>
         <div class="field">
           <div class="field-label">
-            <span id="g-recipients-label">发送给已选 Bot</span>
-            <button type="button" class="text-btn" id="g-change-bots">修改选择</button>
+            <span id="g-recipients-label"></span>
+            <button type="button" class="text-btn" id="g-change-bots">${escapeHtml(t('connect.changeSelection'))}</button>
           </div>
           <div class="recipient-box" id="g-recipients"></div>
         </div>
 
         <div class="field">
           <div class="field-label">
-            <span>迁移指令（引导 Bot 清理旧规则并改用实时查表）</span>
-            <button type="button" class="text-btn" id="g-reset-prompt" hidden>恢复默认</button>
+            <span>${escapeHtml(t('connect.promptLabel'))}</span>
+            <button type="button" class="text-btn" id="g-reset-prompt" hidden>${escapeHtml(t('connect.resetPrompt'))}</button>
           </div>
-          <textarea id="g-prompt" class="prompt-editor prompt-editor--tall">${escapeHtml(BOT_PROMPT_SNIPPET)}</textarea>
-          <span class="field-hint">通过 Orca 对话发给 Bot 自行清理旧记忆并生效；插件绝不直接改动 ~/.orca/bots/ 文件</span>
+          <textarea id="g-prompt" class="prompt-editor prompt-editor--tall">${escapeHtml(defaultPrompt)}</textarea>
+          <span class="field-hint">${escapeHtml(t('connect.promptHint'))}</span>
         </div>
       </section>
     `,
     footHtml: `
       <div class="dialog-foot-left">
-        <button type="button" class="btn btn--secondary" id="g-foot-back" hidden>上一步</button>
-        <button type="button" class="btn btn--secondary" id="g-foot-close">取消</button>
+        <button type="button" class="btn btn--secondary" id="g-foot-back" hidden>${escapeHtml(t('connect.backBtn'))}</button>
+        <button type="button" class="btn btn--secondary" id="g-foot-close">${escapeHtml(t('common.cancel'))}</button>
       </div>
       <div class="dialog-foot-right">
-        <button type="button" class="btn btn--secondary" id="g-copy" title="复制话术手动发送" hidden>
+        <button type="button" class="btn btn--secondary" id="g-copy" hidden>
           ${ICONS.copy}
-          <span>复制</span>
+          <span>${escapeHtml(t('common.copy'))}</span>
         </button>
         <button type="button" class="btn btn--primary" id="g-foot-next">
-          <span>下一步：发送指令</span>
+          <span>${escapeHtml(t('connect.nextBtn', { count: '' }))}</span>
           ${ICONS.arrowRight}
         </button>
         <button type="button" class="btn btn--primary" id="g-send-all" hidden>
           ${ICONS.send}
-          <span>一键发送</span>
+          <span>${escapeHtml(t('connect.sendBtn', { count: 0 }))}</span>
         </button>
-        <button type="button" class="btn btn--primary" id="g-foot-done" hidden>完成</button>
+        <button type="button" class="btn btn--primary" id="g-foot-done" hidden>${escapeHtml(t('common.done'))}</button>
       </div>
     `,
     onMount({ body, foot, close }) {
@@ -2350,7 +2356,6 @@ function openBotGuideModal(initialPayload, options = {}) {
       function syncStepViews() {
         const { bots, state, stats } = getModalData()
         const selectableBots = bots.filter((b) => isBotSelectable(b, state))
-        // Ensure non-selectable bots are never retained in selection on step 1
         if (step === 1) {
           const allowed = new Set(selectableBots.map((b) => b.slug))
           for (const slug of Array.from(selectedSlugs)) {
@@ -2365,7 +2370,9 @@ function openBotGuideModal(initialPayload, options = {}) {
 
         const allSelectableChecked =
           selectableBots.length > 0 && selectableBots.every((b) => selectedSlugs.has(b.slug))
-        toggleAllBtn.textContent = allSelectableChecked ? '清空选择' : '全选待通知'
+        toggleAllBtn.textContent = allSelectableChecked
+          ? t('connect.clearSelection')
+          : t('connect.selectAllPending')
         toggleAllBtn.disabled = sending || selectableBots.length === 0
 
         if (summaryEl) {
@@ -2373,39 +2380,41 @@ function openBotGuideModal(initialPayload, options = {}) {
           if (bots.length === 0) {
             summaryEl.innerHTML = ''
           } else if (selectableBots.length === 0) {
-            summaryEl.innerHTML =
-              stats.needsMcp > 0
-                ? '当前没有待通知的 Bot；请先按下方步骤为未开 MCP 的 Bot 开启开关'
-                : '全部在线 Bot 均已接入完成，无需重复发送'
+            summaryEl.innerHTML = escapeHtml(
+              stats.needsMcp > 0 ? t('connect.summaryAllDoneNoMcp') : t('connect.summaryAllDone')
+            )
           } else if (count === 0) {
-            summaryEl.innerHTML = '请勾选需要通知的 Bot 后进入下一步'
+            summaryEl.innerHTML = escapeHtml(t('connect.summaryNoneSelected'))
           } else {
-            const names = selectedBots.map((b) => escapeHtml(b.name)).join('、')
-            summaryEl.innerHTML = `已选 <strong>${count}/${selectableBots.length}</strong> 个待通知：${names}`
+            const names = selectedBots.map((b) => escapeHtml(b.name)).join(isEnglish() ? ', ' : '、')
+            summaryEl.innerHTML = t('connect.summarySelected', {
+              count,
+              total: selectableBots.length,
+              names
+            })
           }
         }
 
         if (step === 2) {
-          recipientsLabelEl.textContent = `接收 Bot（${count} 个）`
+          recipientsLabelEl.textContent = t('connect.recipientsLabel', { count })
           recipientsEl.innerHTML = buildRecipientsHtml()
           changeBotsBtn.disabled = sending
         }
 
-        // Footer buttons per step
         backBtn.hidden = step !== 2
         backBtn.disabled = sending
         closeBtn.hidden = step !== 1
         nextBtn.hidden = step !== 1
         nextBtn.disabled = count === 0
-        nextBtn.innerHTML = `<span>下一步：发送指令${count > 0 ? ` (${count})` : ''}</span>${ICONS.arrowRight}`
+        nextBtn.innerHTML = `<span>${escapeHtml(t('connect.nextBtn', { count: count > 0 ? ` (${count})` : '' }))}</span>${ICONS.arrowRight}`
 
         copyBtn.hidden = step !== 2
         copyBtn.disabled = sending
         sendBtn.hidden = step !== 2 || sentDone
         sendBtn.disabled = sending || count === 0
         sendBtn.innerHTML = sending
-          ? `<span>正在发送给 ${count} 个 Bot…</span>`
-          : `${ICONS.send}<span>一键发送给已选 Bot (${count})</span>`
+          ? `<span>${escapeHtml(t('connect.sendingBtn', { count }))}</span>`
+          : `${ICONS.send}<span>${escapeHtml(t('connect.sendBtn', { count }))}</span>`
         doneBtn.hidden = step !== 2 || !sentDone
 
         syncBotScrollHint()
@@ -2422,7 +2431,7 @@ function openBotGuideModal(initialPayload, options = {}) {
       function goToStep(nextStep) {
         if (sending) return
         if (nextStep === 2 && selectedSlugs.size === 0) {
-          showToast('请先勾选至少 1 个 Bot')
+          showToast(t('connect.toastNeedBot'))
           return
         }
         step = nextStep
@@ -2455,7 +2464,7 @@ function openBotGuideModal(initialPayload, options = {}) {
         }
         refreshModalChrome()
         if (notifyNewlyEnabled && newlyEnabled > 0) {
-          showToast(`检测到 ${newlyEnabled} 个 Bot 已新开启本机 MCP，已自动勾选`)
+          showToast(t('connect.toastNewlyEnabled', { count: newlyEnabled }))
         }
       }
 
@@ -2466,7 +2475,6 @@ function openBotGuideModal(initialPayload, options = {}) {
 
       refreshModalChrome()
 
-      // Automatically re-detect every online Bot's MCP status whenever entering this modal
       rechecking = true
       statusBarEl.innerHTML = buildStatusBarHtml()
       void triggerSilentBotMcpRefresh({ force: true }).then((res) => {
@@ -2519,11 +2527,11 @@ function openBotGuideModal(initialPayload, options = {}) {
       })
 
       promptEl.addEventListener('input', () => {
-        resetPromptBtn.hidden = promptEl.value.trim() === BOT_PROMPT_SNIPPET.trim()
+        resetPromptBtn.hidden = promptEl.value.trim() === defaultPrompt.trim()
       })
 
       resetPromptBtn.addEventListener('click', () => {
-        promptEl.value = BOT_PROMPT_SNIPPET
+        promptEl.value = defaultPrompt
         resetPromptBtn.hidden = true
       })
 
@@ -2531,7 +2539,7 @@ function openBotGuideModal(initialPayload, options = {}) {
         if (sending || selectedSlugs.size === 0) return
         const promptText = promptEl.value.trim()
         if (!promptText) {
-          showToast('发送内容不能为空')
+          showToast(t('connect.toastEmptyPrompt'))
           return
         }
         const targets = Array.from(selectedSlugs)
@@ -2548,7 +2556,7 @@ function openBotGuideModal(initialPayload, options = {}) {
           for (const item of res.results || []) {
             deliveryState.set(
               item.botSlug,
-              item.ok ? { status: 'sent' } : { status: 'err', error: item.error || '发送失败' }
+              item.ok ? { status: 'sent' } : { status: 'err', error: item.error || t('connect.chipFailed') }
             )
           }
           if (res.payload) {
@@ -2557,13 +2565,13 @@ function openBotGuideModal(initialPayload, options = {}) {
           }
           if (res.failedCount === 0) {
             sentDone = true
-            showToast(`已发送给 ${res.sentCount} 个 Bot，正在自动清理旧规则`)
+            showToast(t('connect.toastSentAll', { count: res.sentCount }))
           } else {
-            showToast(`成功 ${res.sentCount} 个，失败 ${res.failedCount} 个（详见上方状态）`)
+            showToast(t('connect.toastSentPartial', { ok: res.sentCount, fail: res.failedCount }))
           }
         } catch (err) {
           for (const slug of targets) deliveryState.set(slug, { status: 'err', error: errMsg(err) })
-          showToast(`发送失败：${errMsg(err)}`)
+          showToast(t('connect.toastSendFailed', { error: errMsg(err) }))
         } finally {
           sending = false
           refreshModalChrome()
@@ -2571,15 +2579,15 @@ function openBotGuideModal(initialPayload, options = {}) {
       })
 
       copyBtn.addEventListener('click', async () => {
-        const ok = await copyText(promptEl.value.trim() || BOT_PROMPT_SNIPPET)
+        const ok = await copyText(promptEl.value.trim() || defaultPrompt)
         if (ok) {
-          copyBtn.innerHTML = `${ICONS.check}<span>已复制</span>`
-          showToast('迁移指令已复制')
+          copyBtn.innerHTML = `${ICONS.check}<span>${escapeHtml(t('common.copied'))}</span>`
+          showToast(t('connect.toastCopied'))
           setTimeout(() => {
-            if (copyBtn.isConnected) copyBtn.innerHTML = `${ICONS.copy}<span>复制</span>`
+            if (copyBtn.isConnected) copyBtn.innerHTML = `${ICONS.copy}<span>${escapeHtml(t('common.copy'))}</span>`
           }, 1800)
         } else {
-          showToast('复制失败，请手动选中上方文字复制')
+          showToast(t('connect.toastCopyFailed'))
         }
       })
 
@@ -2670,7 +2678,7 @@ popoverEl.addEventListener('click', async (e) => {
         uiState.editor = null
         hidePopoverDom()
         applyPayload(res)
-        showToast(`已从「${foundSrc.name}」复制「${r.label}」`)
+        showToast(t('pop.copyInstantDone', { label: r.label, target: ed.botInfo?.name || t('scope.universal') }))
       } catch (err) {
         showToast(errMsg(err))
       }
@@ -2709,7 +2717,7 @@ popoverEl.addEventListener('click', async (e) => {
   const tplBtn = e.target.closest('[data-ed-template]')
   if (tplBtn) {
     const tk = tplBtn.getAttribute('data-ed-template')
-    const tpl = COMMON_TASK_TEMPLATES.find((t) => t.taskKey === tk)
+    const tpl = getCommonTaskTemplates().find((item) => item.taskKey === tk)
     if (tpl) {
       ed.draft.label = tpl.label
       ed.draft.description = tpl.description
@@ -3165,7 +3173,7 @@ appEl.addEventListener('click', async (e) => {
     } catch (err) {
       uiState.checkingQuota = false
       render()
-      showToast(`检查失败：${errMsg(err)}`)
+      showToast(t('toast.checkFailed', { error: errMsg(err) }))
     }
     return
   }
@@ -3176,7 +3184,7 @@ appEl.addEventListener('click', async (e) => {
     try {
       const res = await callWorker('ams.resetAllFallbacks')
       applyPayload(res)
-      showToast('已全部恢复为首选模型')
+      showToast(t('toast.resetAllPrimary'))
     } catch (err) {
       showToast(errMsg(err))
     }
@@ -3196,7 +3204,7 @@ appEl.addEventListener('click', async (e) => {
     try {
       const res = await callWorker('ams.exportJson')
       const copied = await copyText(res.json)
-      showToast(copied ? '配置 JSON 已复制到剪贴板' : '导出完成，请重试复制')
+      showToast(copied ? t('toast.exportCopied') : t('toast.exportRetry'))
     } catch (err) {
       showToast(errMsg(err))
     }
@@ -3233,11 +3241,11 @@ appEl.addEventListener('click', async (e) => {
       uiState.refreshing = false
       applyPayload(res)
       void loadBotAvatars()
-      showToast(`已同步 ${res.catalog.agents.length} 家供应商、${getActiveBots(res.catalog).length} 个在线 Bot`)
+      showToast(t('toast.refreshed', { agents: res.catalog.agents.length, bots: getActiveBots(res.catalog).length }))
     } catch (err) {
       uiState.refreshing = false
       render()
-      showToast(`刷新失败：${errMsg(err)}`)
+      showToast(t('toast.refreshFailed', { error: errMsg(err) }))
     }
     return
   }
@@ -3277,7 +3285,7 @@ appEl.addEventListener('click', async (e) => {
         uiState.editor = null
         hidePopoverDom()
         applyPayload(res)
-        showToast('已恢复通用默认')
+        showToast(t('toast.restoredSingle'))
       } catch (err) {
         showToast(errMsg(err))
       }
@@ -3339,7 +3347,7 @@ appEl.addEventListener('click', async (e) => {
           hidePopoverDom()
         }
         applyPayload(res)
-        showToast('已移除备选模型')
+        showToast(t('toast.fallbackRemoved'))
       }
     } catch (err) {
       showToast(errMsg(err))
@@ -3362,7 +3370,7 @@ appEl.addEventListener('click', async (e) => {
         uiState.editor = null
         hidePopoverDom()
         applyPayload(res)
-        showToast('已删除任务')
+        showToast(t('toast.routeDeleted'))
       } catch (err) {
         showToast(errMsg(err))
       }
@@ -3469,7 +3477,7 @@ appEl.addEventListener('click', async (e) => {
         inheritGlobal: nextInherit
       })
       applyPayload(res)
-      showToast(nextInherit ? '已切为沿用通用路由规则' : '已切为仅用专属规则')
+      showToast(nextInherit ? t('toast.inheritOn') : t('toast.inheritOff'))
     } catch (err) {
       showToast(errMsg(err))
     }
@@ -3487,20 +3495,20 @@ appEl.addEventListener('click', async (e) => {
     const snapshotCopy = JSON.parse(JSON.stringify(prevOv))
 
     openModal({
-      title: `恢复「${botName}」的通用默认规则？`,
+      title: t('reset.title', { name: botName }),
       bodyHtml: `
         <div class="confirm-copy">
-          将重置该 Bot 对 <strong>${overrideCount} 条通用路由规则</strong> 的单独定制，恢复为沿用「通用路由规则」。
+          ${t('reset.body', { count: overrideCount })}
         </div>
         <div class="field-hint">
-          你为「${escapeHtml(botName)}」单独添加的专属规则会被完整保留，不会被删除；确认后 8 秒内也支持一键撤回。
+          ${escapeHtml(t('reset.hint', { name: botName }))}
         </div>
       `,
       footHtml: `
         <span></span>
         <div class="dialog-foot-right">
-          <button type="button" class="btn btn--secondary" id="m-cancel">取消</button>
-          <button type="button" class="btn btn--danger" id="m-confirm-reset">确认恢复</button>
+          <button type="button" class="btn btn--secondary" id="m-cancel">${escapeHtml(t('common.cancel'))}</button>
+          <button type="button" class="btn btn--danger" id="m-confirm-reset">${escapeHtml(t('reset.confirm'))}</button>
         </div>
       `,
       onMount({ foot, close }) {
@@ -3515,8 +3523,8 @@ appEl.addEventListener('click', async (e) => {
             uiState.editor = null
             hidePopoverDom()
             applyPayload(res)
-            showToast(`已恢复 ${overrideCount} 项通用默认规则`, {
-              actionLabel: '撤回',
+            showToast(t('reset.toastDone', { count: overrideCount }), {
+              actionLabel: t('reset.undo'),
               duration: 8000,
               onAction: async () => {
                 try {
@@ -3525,9 +3533,9 @@ appEl.addEventListener('click', async (e) => {
                     config: snapshotCopy
                   })
                   applyPayload(restored)
-                  showToast('已撤回，恢复之前的定制规则')
+                  showToast(t('reset.toastUndone'))
                 } catch (err) {
-                  showToast(`撤回失败：${errMsg(err)}`)
+                  showToast(t('reset.toastUndoFailed', { error: errMsg(err) }))
                 }
               }
             })
@@ -3559,7 +3567,7 @@ appEl.addEventListener('change', async (e) => {
         inheritGlobal: target.checked
       })
       applyPayload(res)
-      showToast(target.checked ? '已开启沿用通用分工' : '已关闭沿用，仅使用专属任务')
+      showToast(target.checked ? t('toast.inheritOn') : t('toast.inheritOff'))
     } catch (err) {
       showToast(errMsg(err))
       render()
@@ -3631,16 +3639,45 @@ window.addEventListener('focus', () => {
   void triggerSilentBotMcpRefresh()
 })
 
+async function syncLanguageFromHost() {
+  let settingLang = 'auto'
+  try {
+    const s = await window.orca?.settings?.get?.()
+    if (s && typeof s.language === 'string') settingLang = s.language
+  } catch {
+    // Non-fatal in minimal harnesses
+  }
+  const urlLang = new URLSearchParams(location.search).get('lang')
+  const effective = urlLang
+    ? resolveLanguage(urlLang, '', '')
+    : resolveLanguage(settingLang, window.orca?.locale, navigator?.language)
+  const changed = effective !== getLanguage()
+  setLanguage(effective)
+  if (changed && uiState.payload) {
+    render()
+    if (uiState.editor) renderPopover()
+  }
+}
+
 /* ---------------- Bootstrap ---------------- */
 
 async function init() {
   if (typeof window.orca === 'undefined') {
-    appEl.innerHTML = '<div class="loading-screen"><span>未检测到 Orca 运行环境</span></div>'
+    setLanguage(resolveLanguage('auto', '', navigator?.language))
+    appEl.innerHTML = `<div class="loading-screen"><span>${escapeHtml(t('app.noOrca'))}</span></div>`
     return
   }
 
+  await syncLanguageFromHost()
   window.orca.on('theme', ({ colorScheme }) => syncTheme(colorScheme))
   window.orca.plugin.on('ams.updated', (payload) => applyPayload(payload))
+  try {
+    window.orca.settings?.onDidChange?.(() => {
+      void syncLanguageFromHost()
+    })
+  } catch {
+    // Optional in minimal hosts
+  }
 
   try {
     const payload = await callWorker('ams.bootstrap')
@@ -3650,8 +3687,8 @@ async function init() {
   } catch (err) {
     appEl.innerHTML = `
       <div class="loading-screen">
-        <span>加载失败：${escapeHtml(errMsg(err))}</span>
-        <button type="button" class="btn btn--secondary btn--sm" id="retry-boot">重试</button>
+        <span>${escapeHtml(t('app.loadFailed', { error: errMsg(err) }))}</span>
+        <button type="button" class="btn btn--secondary btn--sm" id="retry-boot">${escapeHtml(t('app.retry'))}</button>
       </div>
     `
     appEl.querySelector('#retry-boot')?.addEventListener('click', () => void init())

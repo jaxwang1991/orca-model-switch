@@ -1,5 +1,11 @@
 import { assert, test } from 'orca/testing'
 import {
+  formatWindowLabelLocalized,
+  MESSAGES,
+  resolveLanguage,
+  setLanguage
+} from '../panel/i18n.mjs'
+import {
   BOT_PROMPT_SNIPPET,
   buildBotPills,
   buildCopyableRouteSources,
@@ -12,8 +18,11 @@ import {
   formatEffortShort,
   formatModelProviderSub,
   formatShortModelName,
+  formatTriggerBadgeSummary,
   getActiveBots,
   getBotConnectionStatus,
+  getBotPromptSnippet,
+  getCommonTaskTemplates,
   GLOBAL_SCOPE,
   parseBotAvatarSpec,
   providerLogoKey,
@@ -234,4 +243,43 @@ test('bot MCP readiness parsing and 3-state connection classification work accur
     sorted.map((b) => b.slug),
     ['bot-connected', 'bot-notify', 'bot-nomcp']
   )
+})
+
+test('i18n auto-detects Orca locale, supports manual overrides, and has complete zh/en keys', () => {
+  assert.equal(resolveLanguage('auto', 'zh-CN', 'en-US'), 'zh')
+  assert.equal(resolveLanguage('auto', 'zh-TW', 'en-US'), 'zh')
+  assert.equal(resolveLanguage('auto', 'en-US', 'zh-CN'), 'en')
+  assert.equal(resolveLanguage('auto', 'ja-JP', 'en-US'), 'en')
+  assert.equal(resolveLanguage('en', 'zh-CN', 'zh-CN'), 'en')
+  assert.equal(resolveLanguage('zh-CN', 'en-US', 'en-US'), 'zh')
+
+  // Every zh key must have a corresponding en translation and vice versa
+  const zhKeys = Object.keys(MESSAGES.zh).sort()
+  const enKeys = Object.keys(MESSAGES.en).sort()
+  assert.deepEqual(enKeys, zhKeys)
+
+  assert.equal(formatWindowLabelLocalized('Codex · 5小时窗口', 'en'), 'Codex · 5h window')
+  assert.equal(formatWindowLabelLocalized('Antigravity · Gemini 周窗口', 'en'), 'Antigravity · Gemini Weekly')
+
+  try {
+    setLanguage('en')
+    const state = buildDefaultState(CATALOG, 1700000000000)
+    const pills = buildBotPills(state, CATALOG)
+    assert.equal(pills[0].name, 'Universal Rules')
+    assert.ok(getBotPromptSnippet('en').includes('get_worker_routing'))
+    assert.ok(getCommonTaskTemplates('en').some((x) => x.label === 'Core Engineering'))
+
+    const badge = formatTriggerBadgeSummary(CATALOG, {
+      enabled: true,
+      agent: 'opencode',
+      model: 'opencode-go/deepseek-v4.1-flash',
+      mode: 'auto',
+      conditions: [
+        { id: 'c1', type: 'quota', provider: 'codex', window: 'session', metric: 'remaining', thresholdPercent: 95 }
+      ]
+    })
+    assert.equal(badge.label, '5h ≤5%')
+  } finally {
+    setLanguage('zh')
+  }
 })

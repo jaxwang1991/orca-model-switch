@@ -1939,7 +1939,8 @@ textarea:focus-visible {
 }
 
 .cond-select--type {
-  width: 58px;
+  width: auto;
+  min-width: 58px;
   flex-shrink: 0;
 }
 
@@ -1948,7 +1949,8 @@ textarea:focus-visible {
 }
 
 .cond-select--metric {
-  width: 72px;
+  width: auto;
+  min-width: 72px;
   flex-shrink: 0;
 }
 

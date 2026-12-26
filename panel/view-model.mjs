@@ -1,73 +1,24 @@
 // Pure view-model helpers for Agent Model Switch HTML panel (v0.2 per-task primary & fallback model).
 // Zero DOM / Node dependencies so both panel/app.js and unit tests can import directly.
 
+import {
+  BOT_PROMPT_SNIPPETS,
+  formatWindowLabelLocalized,
+  getBotPromptSnippet,
+  getCommonTaskTemplates,
+  getLanguage,
+  isEnglish,
+  t,
+  TASK_TEMPLATES_BY_LANG
+} from './i18n.mjs'
+
 export const GLOBAL_SCOPE = '__global__'
 
 export const DEFAULT_FALLBACK_CONDITION_TEXT =
   '当首选供应商额度不足、触发限流或连续报错时，改用备选模型。'
 
-export const COMMON_TASK_TEMPLATES = [
-  {
-    taskKey: 'light-routine',
-    label: '轻量常规',
-    description: '只读快查、改配置、盯 CI、批量脚本与常规整理'
-  },
-  {
-    taskKey: 'main-dev',
-    label: '主力工程开发',
-    description: '常规前后端功能开发、接口与数据库改动、重构与补单测'
-  },
-  {
-    taskKey: 'core-arch',
-    label: '核心攻坚与架构',
-    description: '底层架构设计、并发与安全难题、复杂系统重构与性能调优'
-  },
-  {
-    taskKey: 'code-review',
-    label: '代码盲审与终审',
-    description: 'PR 代码审查、逻辑漏洞与回归风险排查、上线前质量把关'
-  },
-  {
-    taskKey: 'bug-fix',
-    label: 'Bug 排查与修复',
-    description: '故障复现、日志与堆栈根因定位、最小改动修复并补回归测试'
-  },
-  {
-    taskKey: 'ui-design',
-    label: '创意 UI 与前端美学',
-    description: '视觉体系、页面设计、交互动效与前端组件细节打磨'
-  },
-  {
-    taskKey: 'visual-qa',
-    label: '截图走查与界面挑刺',
-    description: '实机截图验收、浏览器巡检、响应式布局与像素级对齐检查'
-  },
-  {
-    taskKey: 'docs-writing',
-    label: '文档与知识整理',
-    description: 'README、接口文档、技术方案、变更日志与复盘纪要整理'
-  },
-  {
-    taskKey: 'auto-testing',
-    label: '自动化测试与 QA',
-    description: '单元测试、集成与端到端测试编写、边界用例与覆盖率补齐'
-  },
-  {
-    taskKey: 'devops-deploy',
-    label: '运维部署与脚本',
-    description: 'CI/CD 流水线、Docker/发布脚本、服务器排障与环境配置'
-  },
-  {
-    taskKey: 'batch-content',
-    label: '数据与内容批处理',
-    description: '数据清洗转换、批量文案/题库生成、结构化信息抽取'
-  },
-  {
-    taskKey: 'tech-research',
-    label: '方案调研与技术选型',
-    description: '源码与开源方案调研、竞品对比、可行性分析与选型报告'
-  }
-]
+export const COMMON_TASK_TEMPLATES = TASK_TEMPLATES_BY_LANG.zh
+export { getBotPromptSnippet, getCommonTaskTemplates }
 
 export const ORCA_BOT_MASCOT_IDS = new Set([
   'A1',
@@ -107,20 +58,7 @@ export function parseBotAvatarSpec(raw) {
   return { kind: 'emoji', emoji: val }
 }
 
-export const BOT_PROMPT_SNIPPET = [
-  '请立即更新你的工作规则与记忆，将「派遣 worker 时选择供应商、模型和推理强度」的策略彻底迁移到内置只读 MCP 插件 `agent-model-switch`：',
-  '',
-  '1. 彻底删除旧的静态模型规定（不要新旧并存造成干扰）：',
-  '   - 检查你的 `SOUL.md`、`MEMORY.md` 以及 `memory/` 下的所有笔记文件；',
-  '   - 凡是原先写死的“派遣 worker 时根据任务选哪家供应商、哪个模型、什么推理强度（`--agent` / `--model` / `--effort`）”相关条款、映射表或备选方案，请全部直接删除清理，不要与新规则并存；',
-  '   - 删除 `MEMORY.md` 中的旧条目时，请务必按 Orca 规范执行 `orca bot memory forget --fact \'<原条目全文>\'`（直接编辑该文件会被 Orca 自动还原）；若 `memory/` 下有专门存放旧模型路由表的独立文件，请一并删除或清空相关章节。',
-  '',
-  '2. 写入唯一的新派遣规则：',
-  '   - 在 `SOUL.md` 中仅保留这一条唯一权威规则：每次使用 `orca orchestration worker-start` 派遣新 worker 前，必须先调用内置 MCP 服务 `agent-model-switch`（在部分会话中可能带有后缀，如 `agent-model-switch_xxxx`）的 `get_worker_routing` 工具（传入当前 Bot 名称与本次任务类型/简述），严格按实时返回的当前生效 `--agent`、`--model`、`--effort` 派单；若首选调用报错、限流或额度不足，按工具返回的备选兜底参数降级执行。',
-  '',
-  '3. 完成后简短汇报：',
-  '   - 列出你已删除的旧规则/旧记忆条目，确认单一新规则已生效，并试调一次 `get_worker_routing` 验证工具通畅。'
-].join('\n')
+export const BOT_PROMPT_SNIPPET = BOT_PROMPT_SNIPPETS.zh
 
 export function escapeHtml(input) {
   return String(input ?? '')
@@ -222,11 +160,11 @@ export function formatProviderName(catalog, agentId) {
     hermes: 'Hermes',
     claude: 'Claude'
   }
-  return map[agentId] || agentId || '未指定'
+  return map[agentId] || agentId || t('common.unnamed')
 }
 
 export function formatShortModelName(catalog, agentId, modelId) {
-  if (!modelId) return '未选模型'
+  if (!modelId) return t('common.noModel')
   const agent = (catalog?.agents || []).find((a) => a.id === agentId)
   const model = agent?.models?.find((m) => m.id === modelId)
   if (model?.label) {
@@ -462,7 +400,7 @@ export function countBotCustomizations(state, botSlug) {
 }
 
 export function buildBotPills(state, catalog) {
-  const pills = [{ slug: GLOBAL_SCOPE, name: '通用路由规则', customized: false, avatar: null, reachable: true }]
+  const pills = [{ slug: GLOBAL_SCOPE, name: t('scope.universal'), customized: false, avatar: null, reachable: true }]
   const seen = new Set([GLOBAL_SCOPE])
   const inactiveSlugs = new Set(
     (catalog?.bots || [])
@@ -517,7 +455,7 @@ export function resolveRouteEffectiveSlot(state, scopeKey, route) {
     return {
       activeSlot: 'fallback',
       activeSource: 'manual',
-      activeReason: '手动切至备选',
+      activeReason: t('slot.manualFallbackReason'),
       agent: fb.agent,
       model: fb.model,
       effort: fb.effort ?? null
@@ -527,7 +465,7 @@ export function resolveRouteEffectiveSlot(state, scopeKey, route) {
     return {
       activeSlot: 'primary',
       activeSource: 'manual',
-      activeReason: '已锁定首选',
+      activeReason: t('slot.manualPrimaryReason'),
       agent: route.agent,
       model: route.model,
       effort: route.effort ?? null
@@ -538,7 +476,7 @@ export function resolveRouteEffectiveSlot(state, scopeKey, route) {
     return {
       activeSlot: 'fallback',
       activeSource: 'auto',
-      activeReason: rt.reason || '额度达标已自动切备选',
+      activeReason: rt.reason || t('slot.autoFallbackReason'),
       agent: fb.agent,
       model: fb.model,
       effort: fb.effort ?? null
@@ -648,11 +586,33 @@ export function normalizeFallbackConditions(fb) {
   return list
 }
 
+export function getFallbackModeDescription(mode) {
+  if (mode === 'force-fallback') return t('pop.modeDescForceFallback')
+  if (mode === 'force-primary') return t('pop.modeDescForcePrimary')
+  return t('pop.modeDescAuto')
+}
+
+export function getFallbackErrorOptions() {
+  return [
+    { id: 'rate_limit', label: t('err.rate_limit') },
+    { id: 'quota_exhausted', label: t('err.quota_exhausted') },
+    { id: 'api_error', label: t('err.api_error') },
+    { id: 'timeout', label: t('err.timeout') }
+  ]
+}
+
 export function formatShortWindowLabel(catalog, provider, win) {
   const found = (catalog?.quotaWindows || []).find(
     (w) => w.provider === provider && w.window === win
   )
-  const full = found?.label || `${provider} · ${win}`
+  const full = formatWindowLabelLocalized(found?.label || `${provider} · ${win}`)
+  if (isEnglish()) {
+    return full
+      .replace('5h window', '5h')
+      .replace('Weekly', 'Wk')
+      .replace('Monthly', 'Mo')
+      .replace(' · ', ' ')
+  }
   return full.replace('5小时窗口', '5h').replace('周窗口', '周').replace('月窗口', '月').replace(' · ', ' ')
 }
 
@@ -660,59 +620,76 @@ export function formatTriggerBadgeSummary(catalog, fb) {
   if (!fb || !fb.enabled || !fb.agent) return { label: '', title: '' }
   const conds = normalizeFallbackConditions(fb)
   const hasErrors = Array.isArray(fb.errorReasons) && fb.errorReasons.length > 0
+  const en = isEnglish()
+
+  const dayShort = (days) =>
+    days === 'weekdays'
+      ? t('pop.daysWeekdaysShort')
+      : days === 'weekends'
+        ? t('pop.daysWeekendsShort')
+        : t('pop.daysAllShort')
 
   const exprParts = conds.map((c, idx) => {
     let text = ''
     if (c.type === 'schedule') {
-      const d = c.days === 'weekdays' ? '工作日' : c.days === 'weekends' ? '周末' : '每天'
-      text = `${d} ${c.startTime}-${c.endTime}`
+      text = `${dayShort(c.days)} ${c.startTime}-${c.endTime}`
     } else {
       const win = formatShortWindowLabel(catalog, c.provider, c.window)
       const rem = Math.max(0, 100 - c.thresholdPercent)
-      text = c.metric === 'remaining' ? `${win}剩余≤${rem}%` : `${win}已用≥${c.thresholdPercent}%`
+      text = en
+        ? c.metric === 'remaining'
+          ? `${win} rem≤${rem}%`
+          : `${win} used≥${c.thresholdPercent}%`
+        : c.metric === 'remaining'
+          ? `${win}剩余≤${rem}%`
+          : `${win}已用≥${c.thresholdPercent}%`
     }
-    return idx === 0 ? `当 ${text}` : `${c.joiner === 'and' ? ' 且 ' : ' 或 '}${text}`
+    const prefix = idx === 0 ? `${t('pop.condWhen')} ` : ` ${c.joiner === 'and' ? t('pop.condAnd') : t('pop.condOr')} `
+    return `${prefix}${text}`
   })
 
-  let primaryChip = '切换策略'
+  let primaryChip = t('slot.badgeStrategy')
   if (conds.length > 0) {
     const first = conds[0]
     if (first.type === 'schedule') {
-      const d = first.days === 'weekdays' ? '工作日' : first.days === 'weekends' ? '周末' : '每天'
-      primaryChip = `${d} ${first.startTime}-${first.endTime}`
+      primaryChip = `${dayShort(first.days)} ${first.startTime}-${first.endTime}`
     } else {
       const shortWin = formatShortWindowLabel(catalog, first.provider, first.window)
         .replace(/^(Codex|OpenCode Go|Antigravity|Claude)\s+/i, '')
         .replace('5小时', '5h')
       const rem = Math.max(0, 100 - first.thresholdPercent)
-      primaryChip =
-        first.metric === 'remaining'
+      primaryChip = en
+        ? first.metric === 'remaining'
+          ? `${shortWin} ≤${rem}%`
+          : `${shortWin} ≥${first.thresholdPercent}%`
+        : first.metric === 'remaining'
           ? `${shortWin}剩余≤${rem}%`
           : `${shortWin}已用≥${first.thresholdPercent}%`
     }
     if (conds.length > 1) {
       const hasAnd = conds.slice(1).some((c) => c.joiner === 'and')
       const hasOr = conds.slice(1).some((c) => c.joiner !== 'and')
-      const joinTag = hasAnd && !hasOr ? '且' : hasOr && !hasAnd ? '或' : '+'
-      primaryChip += ` ${joinTag}${conds.length - 1}`
+      const joinTag = hasAnd && !hasOr ? t('pop.condAnd') : hasOr && !hasAnd ? t('pop.condOr') : '+'
+      primaryChip += ` ${joinTag}${en ? ' ' : ''}${conds.length - 1}`
     }
   } else if (hasErrors || fb.conditionText) {
-    primaryChip = '异常兜底'
+    primaryChip = t('slot.badgeErrorFallback')
   }
 
   const titleParts = []
-  if (exprParts.length > 0) titleParts.push(`${exprParts.join('')} 时切备选`)
+  if (exprParts.length > 0) titleParts.push(t('slot.badgeWhenFallback', { expr: exprParts.join('') }))
   if (hasErrors) {
+    const errOpts = getFallbackErrorOptions()
     const names = fb.errorReasons
-      .map((id) => FALLBACK_ERROR_OPTIONS.find((o) => o.id === id)?.label || id)
+      .map((id) => errOpts.find((o) => o.id === id)?.label || id)
       .join(' / ')
-    titleParts.push(`异常兜底：${names}`)
+    titleParts.push(t('slot.badgeErrorFallbackTip', { reasons: names }))
   }
 
   const title =
     titleParts.length > 0
-      ? `${titleParts.join('；')}（点击修改切换策略）`
-      : '点击设置首选 → 备选的切换策略'
+      ? titleParts.join(en ? '; ' : '；')
+      : t('slot.badgeDefaultTip')
   return { label: primaryChip, title }
 }
 
@@ -720,7 +697,7 @@ export function formatWindowLabel(catalog, provider, win) {
   const found = (catalog?.quotaWindows || []).find(
     (w) => w.provider === provider && w.window === win
   )
-  return found?.label || `${provider} · ${win}`
+  return formatWindowLabelLocalized(found?.label || `${provider} · ${win}`)
 }
 
 export function buildCopyableRouteSources(state, catalog, excludeBotSlug = null) {
@@ -740,7 +717,7 @@ export function buildCopyableRouteSources(state, catalog, excludeBotSlug = null)
       hasCustom: true,
       routes: ov.customRoutes.map((r) => ({
         uid: `bot::${bot.slug}::custom::${r.id}`,
-        tag: '专属',
+        tag: t('routes.tagCustom'),
         route: r
       }))
     })
@@ -750,13 +727,13 @@ export function buildCopyableRouteSources(state, catalog, excludeBotSlug = null)
 }
 
 export function formatRelativeTime(ts) {
-  if (!ts) return '尚未检查'
+  if (!ts) return isEnglish() ? 'never' : '尚未检查'
   const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000))
-  if (diffSec < 15) return '刚刚'
-  if (diffSec < 60) return `${diffSec} 秒前`
+  if (diffSec < 15) return t('common.justNow')
+  if (diffSec < 60) return isEnglish() ? `${diffSec}s ago` : `${diffSec} 秒前`
   const diffMin = Math.floor(diffSec / 60)
-  if (diffMin < 60) return `${diffMin} 分钟前`
+  if (diffMin < 60) return t('common.minsAgo', { n: diffMin })
   const diffHr = Math.floor(diffMin / 60)
-  if (diffHr < 24) return `${diffHr} 小时前`
-  return `${Math.floor(diffHr / 24)} 天前`
+  if (diffHr < 24) return t('common.hoursAgo', { n: diffHr })
+  return t('common.daysAgo', { n: Math.floor(diffHr / 24) })
 }
