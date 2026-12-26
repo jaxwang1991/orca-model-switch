@@ -1,8 +1,8 @@
-# AGENTS.md — Orca Model Switch (Orca Plugin)
+# AGENTS.md — Model Switch for Orca (Orca Plugin)
 
 ## 项目定位
 
-`Orca Model Switch`（插件 ID：`agent-model-switch`，GitHub 仓库：`orca-model-switch`）是一个面向 **Orca** 的原生插件，用于集中管理多供应商（覆盖 Orca 官方全部 42 个 Agent/供应商）的 Worker 派遣模型与推理强度策略，并支持：
+`Model Switch for Orca`（插件 ID：`agent-model-switch`，GitHub 仓库：`orca-model-switch`）是一个面向 **Orca** 的原生插件，用于集中管理多供应商（覆盖 Orca 官方全部 42 个 Agent/供应商）的 Worker 派遣模型与推理强度策略，并支持：
 
 1. **全局默认 + 单 Bot 继承/定制/专属任务（支持跨 Bot 复制专属任务）**：维护一套「全部通用」任务分工表；每个在线 Bot 可在「沿用通用分工」与「仅用专属任务」之间切换，可对通用任务单独定制，也可新增专属任务或直接从其他 Bot 一键复制专属任务（含首选、备选与切换策略）。
 2. **单任务「首选 + 备选」双模型与独立切换策略**：

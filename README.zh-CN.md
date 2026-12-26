@@ -1,4 +1,4 @@
-# Orca Model Switch
+# Model Switch for Orca
 
 [English](./README.md) | 简体中文
 
@@ -6,11 +6,11 @@
 
 ---
 
-## 为什么做 Orca Model Switch？
+## 为什么做 Model Switch for Orca？
 
 在 Orca 里同时接入多家模型供应商（如 Codex、OpenCode、Antigravity、Claude Code、Gemini、DeepSeek 等）时，不同模型各有擅长，各家额度的消耗速度也完全不同。
 
-以前把派单规则静态写在 Bot 各自的记忆文件（`SOUL.md` / `MEMORY.md`）里，一旦某家额度见底，Bot 还是会硬着头皮去调用原模型。**Orca Model Switch** 彻底解决这个痛点：
+以前把派单规则静态写在 Bot 各自的记忆文件（`SOUL.md` / `MEMORY.md`）里，一旦某家额度见底，Bot 还是会硬着头皮去调用原模型。**Model Switch for Orca** 彻底解决这个痛点：
 
 - **集中配置、实时生效**：在 Orca 侧边栏改好任意任务的首选模型、备选模型、思考强度或切换条件，所有 Bot 下一次派 worker 时立刻拿到最新参数。
 - **按任务精准自动切备选**：某个供应商额度低于警戒线或进入指定时间段时，仅把受影响的对应任务平滑切到备选模型；条件不再满足时自动切回首选，互不干扰。
@@ -46,6 +46,14 @@
 ## 安装与加载
 
 **运行要求**：[Orca](https://github.com/stablyai/orca) `>= 1.4.300`
+
+### 一键安装（推荐）
+
+```bash
+orca plugin install jaxwang1991/orca-model-switch
+```
+
+### 本地开发模式加载
 
 ```bash
 git clone https://github.com/jaxwang1991/orca-model-switch.git

@@ -1,4 +1,4 @@
-# Orca Model Switch
+# Model Switch for Orca
 
 English | [简体中文](./README.zh-CN.md)
 
@@ -6,11 +6,11 @@ A native **Orca** plugin for managing per-bot and per-task **Primary + Fallback*
 
 ---
 
-## Why Orca Model Switch?
+## Why Model Switch for Orca?
 
 When running multiple AI providers in Orca (such as Codex, OpenCode, Antigravity, Claude Code, Gemini, DeepSeek, etc.), different models excel at different tasks — and different quotas burn at very different speeds.
 
-If you hard-code worker model rules inside each Bot's memory files (`SOUL.md` / `MEMORY.md`), your Bots keep dispatching depleted providers even after a quota runs dry. **Orca Model Switch** solves this cleanly:
+If you hard-code worker model rules inside each Bot's memory files (`SOUL.md` / `MEMORY.md`), your Bots keep dispatching depleted providers even after a quota runs dry. **Model Switch for Orca** solves this cleanly:
 
 - **Configure once, update live**: Change any task's Primary model, Fallback model, reasoning effort, or switching conditions in the Orca sidebar — every Bot sees the latest effective parameters on its very next worker dispatch.
 - **Per-task auto-failover**: When a specific provider's quota drops below your threshold (or during your configured time window), only the affected tasks smoothly switch to their Fallback models, and automatically switch back to Primary as soon as the condition is no longer met.
@@ -46,6 +46,14 @@ If you hard-code worker model rules inside each Bot's memory files (`SOUL.md` / 
 ## Installation
 
 **Requirements**: [Orca](https://github.com/stablyai/orca) `>= 1.4.300`
+
+### Direct Install (Recommended)
+
+```bash
+orca plugin install jaxwang1991/orca-model-switch
+```
+
+### Local Development Install
 
 ```bash
 git clone https://github.com/jaxwang1991/orca-model-switch.git

@@ -168,7 +168,7 @@ export function createWorkerActivate(customDeps?: Partial<DiscoveryDeps>) {
               .join('；')
             try {
               await orca.host.call('notifications.show', {
-                title: `Orca Model Switch：${evalRes.summary}`,
+                title: `Model Switch：${evalRes.summary}`,
                 body: detail || evalRes.summary
               })
             } catch {

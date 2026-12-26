@@ -1,8 +1,8 @@
 {
   "manifestVersion": 2,
   "id": "agent-model-switch",
-  "name": "Orca Model Switch",
-  "version": "0.2.0",
+  "name": "Model Switch for Orca",
+  "version": "1.0.0",
   "description": "Manage per-bot and per-task primary & fallback worker model policies across Orca providers, with zero-intrusion MCP lookup and per-task quota failover.",
   "engines": {
     "orca": ">=1.4.300"
@@ -28,11 +28,11 @@
     "commands": [
       {
         "id": "agent-model-switch.checkQuotaNow",
-        "title": "Orca Model Switch: 立即检查额度并评估备选切换"
+        "title": "Model Switch: 立即检查额度并评估备选切换"
       },
       {
         "id": "agent-model-switch.refreshCatalog",
-        "title": "Orca Model Switch: 刷新本机供应商模型与 Bot 列表"
+        "title": "Model Switch: 刷新本机供应商模型与 Bot 列表"
       }
     ],
     "settings": [
