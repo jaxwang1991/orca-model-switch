@@ -4,6 +4,8 @@
 
 面向 **Orca** 的原生多供应商 Worker 模型路由与自动切换插件——支持为每个 Bot、每类任务配置 **「首选 + 备选」** 双模型、自然语句 **「且 / 或」** 额度与时段自动切换策略，并通过纯内置只读 MCP 服务让所有 Bot 实时读取最新生效参数。
 
+![Model Switch for Orca](./media/cover.png)
+
 ---
 
 ## 为什么做 Model Switch for Orca？

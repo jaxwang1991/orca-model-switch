@@ -4,6 +4,8 @@ English | [简体中文](./README.zh-CN.md)
 
 A native **Orca** plugin for managing per-bot and per-task **Primary + Fallback** worker model routing across all Orca-supported AI coding providers — featuring instant floating pickers, natural-language **AND / OR** quota & schedule auto-failover, and a zero-intrusion read-only MCP server.
 
+![Model Switch for Orca](./media/cover.png)
+
 ---
 
 ## Why Model Switch for Orca?

@@ -2,8 +2,36 @@
   "manifestVersion": 2,
   "id": "agent-model-switch",
   "name": "Model Switch for Orca",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Manage per-bot and per-task primary & fallback worker model policies across Orca providers, with zero-intrusion MCP lookup and per-task quota failover.",
+  "author": {
+    "name": "jaxwang1991",
+    "url": "https://github.com/jaxwang1991"
+  },
+  "repository": "https://github.com/jaxwang1991/orca-model-switch",
+  "license": "MIT",
+  "icon": "media/icon.png",
+  "cover": {
+    "path": "media/cover.png",
+    "alt": "Model Switch for Orca sidebar panels in light and dark mode showing per-bot primary and fallback worker routing"
+  },
+  "screenshots": [
+    {
+      "path": "media/screenshot-routing.png",
+      "caption": "Universal routing rules and per-bot overrides/exclusive tasks side by side in light and dark mode.",
+      "alt": "Side-by-side light universal routing panel and dark single-bot customization panel with primary and fallback model pills"
+    },
+    {
+      "path": "media/screenshot-strategy.png",
+      "caption": "Anchored floating model picker and independent switch strategy with natural AND/OR quota and schedule rules.",
+      "alt": "Floating primary model picker popover beside the switch strategy popover showing quota and schedule auto-failover conditions"
+    },
+    {
+      "path": "media/screenshot-onboarding.png",
+      "caption": "Two-step Bot onboarding wizard with automatic Host MCP detection and one-click migration prompt.",
+      "alt": "Two-step Connect to Bots modal showing detected Bot MCP statuses on step 1 and the migration prompt on step 2"
+    }
+  ],
   "engines": {
     "orca": ">=1.4.300"
   },

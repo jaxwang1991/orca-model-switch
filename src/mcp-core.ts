@@ -13,7 +13,7 @@ import { resolveBotRouting } from './routing'
 import type { ResolvedBotRouting, ResolvedTaskRoute, RuntimeMirrorSnapshot } from './types'
 
 export const MCP_SERVER_NAME = 'agent-model-switch'
-export const MCP_SERVER_VERSION = '1.0.1'
+export const MCP_SERVER_VERSION = '1.0.2'
 
 export const MCP_TOOLS = [
   {
